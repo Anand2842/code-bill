@@ -1,6 +1,7 @@
 //! Background service installation (LaunchAgent / systemd user / schtasks).
 //! Best-effort: prints exact manual commands when automation fails.
 
+#[allow(unused_imports)] // PathBuf used only in macOS/Linux cfg blocks
 use std::path::PathBuf;
 use std::process::Command;
 
