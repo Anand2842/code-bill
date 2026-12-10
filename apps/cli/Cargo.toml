@@ -1,0 +1,36 @@
+[package]
+name = "devmeter"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+description = "DevMeter CLI binary"
+default-run = "devmeter"
+
+[[bin]]
+name = "devmeter"
+path = "src/main.rs"
+
+[dependencies]
+devmeter-core = { path = "../../crates/core" }
+devmeter-db = { path = "../../crates/db" }
+devmeter-collectors = { path = "../../crates/collectors" }
+clap = { version = "4", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+toml = "0.8"
+anyhow = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
+uuid = { version = "1", features = ["v4"] }
+sha2 = "0.10"
+hex = "0.4"
+csv = "1"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["fmt", "env-filter"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "time"] }
+axum = "0.8"
+tower-http = { version = "0.6", features = ["fs"] }
+printpdf = "0.7"
+ed25519-dalek = { version = "2", features = ["rand_core"] }
+rand_core = { version = "0.6", features = ["getrandom"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+notify = "7"

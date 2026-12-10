@@ -1,0 +1,148 @@
+{
+  "provider": "openai",
+  "models": [
+    {
+      "provider": "openai",
+      "model_id": "gpt-5",
+      "family": "gpt-5",
+      "input_per_million": 125,
+      "output_per_million": 1000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 13,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5-codex",
+      "family": "gpt-5",
+      "input_per_million": 125,
+      "output_per_million": 1000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 13,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5-mini",
+      "family": "gpt-5-mini",
+      "input_per_million": 25,
+      "output_per_million": 200,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 3,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5-nano",
+      "family": "gpt-5-nano",
+      "input_per_million": 5,
+      "output_per_million": 40,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 1,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-4.1",
+      "family": "gpt-4.1",
+      "input_per_million": 200,
+      "output_per_million": 800,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 50,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-4.1-mini",
+      "family": "gpt-4.1-mini",
+      "input_per_million": 40,
+      "output_per_million": 160,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 10,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-4.1-nano",
+      "family": "gpt-4.1-nano",
+      "input_per_million": 10,
+      "output_per_million": 40,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 3,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-4o",
+      "family": "gpt-4o",
+      "input_per_million": 250,
+      "output_per_million": 1000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 125,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-4o-mini",
+      "family": "gpt-4o-mini",
+      "input_per_million": 15,
+      "output_per_million": 60,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 8,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "o3",
+      "family": "o-series",
+      "input_per_million": 200,
+      "output_per_million": 800,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 50,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "o3-mini",
+      "family": "o-series",
+      "input_per_million": 110,
+      "output_per_million": 440,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 55,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "o4-mini",
+      "family": "o-series",
+      "input_per_million": 110,
+      "output_per_million": 440,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 28,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "codex-mini-latest",
+      "family": "gpt-5",
+      "input_per_million": 150,
+      "output_per_million": 600,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 38,
+      "verified": false
+    }
+  ]
+}

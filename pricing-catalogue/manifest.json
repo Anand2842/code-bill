@@ -1,0 +1,10 @@
+{
+  "catalogue_version": "1.0.0",
+  "min_version": "1.0.0",
+  "public_key": "401537d50c45fe267408022c4c7e5b5dc7fdfbfb438e54ef849847d6885a1050",
+  "published_at": "2026-12-10T21:17:30Z",
+  "schema_version": 1,
+  "sha256": "8f9197839dbf50b4796796bf1deb5fbf857417ed382e7969d9d1625afe2e642b",
+  "signature": "a6804a71dfff81c9799d8d79652a714c334f8e970da1245e98dd47a027fe442c6f1c7ca73de2c733f788d60ad348e6dbbfa493efab851bbc96ede446a94ff50c",
+  "url": "https://raw.githubusercontent.com/Anand2842/code-bill/main/pricing-catalogue/catalogue.json"
+}

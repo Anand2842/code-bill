@@ -1,0 +1,10 @@
+[package]
+name = "devmeter-core"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+description = "DevMeter core: canonical usage model, pricing, allocation and billing math"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+thiserror = "2"

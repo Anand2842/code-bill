@@ -1,0 +1,27 @@
+{
+  "provider": "deepseek",
+  "models": [
+    {
+      "provider": "deepseek",
+      "model_id": "deepseek-chat",
+      "family": "deepseek",
+      "input_per_million": 28,
+      "output_per_million": 42,
+      "cache_read_per_million": 3,
+      "cache_write_per_million": null,
+      "cached_input_per_million": null,
+      "verified": false
+    },
+    {
+      "provider": "deepseek",
+      "model_id": "deepseek-reasoner",
+      "family": "deepseek",
+      "input_per_million": 55,
+      "output_per_million": 219,
+      "cache_read_per_million": 14,
+      "cache_write_per_million": null,
+      "cached_input_per_million": null,
+      "verified": false
+    }
+  ]
+}

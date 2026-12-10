@@ -1,0 +1,8 @@
+/target
+.devmeter/
+*.db
+*.db-wal
+*.db-shm
+pricing-signing.key
+/npm/node_modules
+.DS_Store

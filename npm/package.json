@@ -1,0 +1,12 @@
+{
+  "name": "devmeter",
+  "version": "1.0.0",
+  "description": "DevMeter bootstrap installer — downloads the native Rust binary, verifies its checksum, and runs `devmeter init`.",
+  "bin": { "devmeter": "./scripts/install.js" },
+  "scripts": { "prepublishOnly": "echo devmeter npm bootstrap" },
+  "license": "MIT",
+  "engines": { "node": ">=14" },
+  "files": ["scripts/install.js", "README.md"],
+  "os": ["darwin", "linux", "win32"],
+  "cpu": ["x64", "arm64"]
+}

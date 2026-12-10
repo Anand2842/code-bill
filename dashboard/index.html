@@ -1,0 +1,115 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DevMeter — AI usage accounting</title>
+<style>
+  :root { --bg:#0f1115; --panel:#171a21; --line:#262b36; --txt:#e6e9ef; --mut:#9aa3b2; --acc:#5b9dff; }
+  * { box-sizing:border-box }
+  body { margin:0; font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--txt) }
+  header { padding:14px 20px; border-bottom:1px solid var(--line); display:flex; gap:12px; align-items:baseline }
+  header h1 { font-size:17px; margin:0 } header .sub { color:var(--mut); font-size:12px }
+  main { padding:16px 20px; max-width:1200px; margin:0 auto }
+  .grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(190px,1fr)); gap:10px; margin-bottom:16px }
+  .card { background:var(--panel); border:1px solid var(--line); border-radius:8px; padding:12px }
+  .card .k { color:var(--mut); font-size:12px } .card .v { font-size:20px; margin-top:4px }
+  h2 { font-size:15px; margin:20px 0 8px }
+  table { width:100%; border-collapse:collapse; background:var(--panel); border:1px solid var(--line) }
+  th,td { padding:7px 10px; border-bottom:1px solid var(--line); text-align:left; font-size:13px }
+  th { color:var(--mut); font-weight:600 } td.num,th.num { text-align:right }
+  .empty { color:var(--mut); padding:10px } a { color:var(--acc) }
+  @media (prefers-color-scheme: light) {
+    :root { --bg:#f6f7f9; --panel:#fff; --line:#dde2ea; --txt:#14181f; --mut:#5c6675; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>DevMeter</h1>
+  <span class="sub">local AI usage accounting · <span id="catver">…</span></span>
+  <span style="margin-left:auto" class="sub" id="refreshed"></span>
+</header>
+<main>
+  <div class="grid" id="cards"></div>
+
+  <h2>Usage by coding agent</h2>
+  <div id="by-agent"></div>
+
+  <h2>Usage by model</h2>
+  <div id="by-model"></div>
+
+  <h2>Projects</h2>
+  <div id="projects"></div>
+
+  <h2>Recent usage ledger</h2>
+  <div id="ledger"></div>
+
+  <h2>Subscriptions</h2>
+  <div id="subs"></div>
+
+  <h2>Invoices</h2>
+  <div id="invoices"></div>
+
+  <p class="empty">All figures come from your local DevMeter ledger. API-equivalent amounts use published provider API rates (USD). No data leaves this machine.</p>
+</main>
+<script>
+const fmtN = n => (n||0).toLocaleString('en-US');
+const fmtUsd = minor => '$' + fmtN(Math.floor((minor||0)/100)) + '.' + String(Math.abs(minor||0)%100).padStart(2,'0');
+function table(rows, cols) {
+  if (!rows.length) return '<div class="empty">No data yet — run <code>devmeter collect</code> after using a supported coding agent.</div>';
+  let h = '<table><tr>' + cols.map(c => `<th class="${c.num?'num':''}">${c.label}</th>`).join('') + '</tr>';
+  for (const r of rows) h += '<tr>' + cols.map(c => `<td class="${c.num?'num':''}">${c.get(r)}</td>`).join('') + '</tr>';
+  return h + '</table>';
+}
+async function load() {
+  const [ov, pr, lg, sb, iv] = await Promise.all([
+    fetch('/api/overview').then(r=>r.json()),
+    fetch('/api/projects').then(r=>r.json()),
+    fetch('/api/ledger?limit=50').then(r=>r.json()),
+    fetch('/api/subscriptions').then(r=>r.json()),
+    fetch('/api/invoices').then(r=>r.json()),
+  ]);
+  document.getElementById('catver').textContent = 'pricing catalogue ' + ov.catalogue_version;
+  document.getElementById('refreshed').textContent = 'updated ' + new Date().toLocaleTimeString();
+  const cards = [
+    ['Input tokens', fmtN(ov.input_tokens)],
+    ['Output tokens', fmtN(ov.output_tokens)],
+    ['Cache read tokens', fmtN(ov.cache_read_tokens)],
+    ['API-equivalent cost', fmtUsd(ov.api_equivalent_usd_minor)],
+    ['Unbilled usage', fmtUsd(ov.unbilled_api_equivalent_usd_minor)],
+    ['Active projects', ov.active_projects],
+    ['Unassigned events', ov.unassigned_events],
+    ['Unpriced events', ov.unpriced_events],
+  ];
+  document.getElementById('cards').innerHTML = cards.map(([k,v]) =>
+    `<div class="card"><div class="k">${k}</div><div class="v">${v}</div></div>`).join('');
+  document.getElementById('by-agent').innerHTML = table(ov.by_agent, [
+    {label:'Agent', get:r=>r.agent},{label:'Events',num:1,get:r=>fmtN(r.events)},
+    {label:'Input',num:1,get:r=>fmtN(r.input_tokens)},{label:'Output',num:1,get:r=>fmtN(r.output_tokens)},
+    {label:'API-equiv',num:1,get:r=>fmtUsd(r.api_equivalent_usd_minor)}]);
+  document.getElementById('by-model').innerHTML = table(ov.by_model, [
+    {label:'Model', get:r=>r.model},{label:'Events',num:1,get:r=>fmtN(r.events)},
+    {label:'Input',num:1,get:r=>fmtN(r.input_tokens)},{label:'Output',num:1,get:r=>fmtN(r.output_tokens)},
+    {label:'API-equiv',num:1,get:r=>fmtUsd(r.api_equivalent_usd_minor)}]);
+  document.getElementById('projects').innerHTML = table(pr.projects, [
+    {label:'Project', get:r=>r.name},{label:'Path', get:r=>r.root_path},
+    {label:'Events',num:1,get:r=>fmtN(r.events)},{label:'API-equiv USD',num:1,get:r=>fmtUsd(r.api_equivalent_usd_minor)}]);
+  document.getElementById('ledger').innerHTML = table(lg.events, [
+    {label:'When (UTC)', get:r=>r.occurred_at},{label:'Agent', get:r=>r.agent},
+    {label:'Model', get:r=>r.model},{label:'Input',num:1,get:r=>fmtN(r.input_tokens)},
+    {label:'Output',num:1,get:r=>fmtN(r.output_tokens)},{label:'API-equiv USD',num:1,get:r=>fmtUsd(r.api_equivalent_usd_minor)},
+    {label:'Pricing', get:r=>r.confidence}]);
+  document.getElementById('subs').innerHTML = table(sb.subscriptions, [
+    {label:'Provider', get:r=>r.provider},{label:'Plan', get:r=>r.plan_name},
+    {label:'Amount',num:1,get:r=>fmtN(r.amount_minor)+' '+r.currency},
+    {label:'Period', get:r=>r.period_start+' → '+r.period_end}]);
+  document.getElementById('invoices').innerHTML = table(iv.invoices, [
+    {label:'Number', get:r=>r.number},{label:'Status', get:r=>r.status},
+    {label:'Period', get:r=>r.period_start+' → '+r.period_end},
+    {label:'Total',num:1,get:r=>fmtN(r.total_minor)+' '+r.currency}]);
+}
+load().catch(e => { document.body.insertAdjacentHTML('beforeend', '<p style="color:#f66;padding:0 20px">Dashboard error: '+e.message+'</p>'); });
+</script>
+</body>
+</html>
