@@ -6,7 +6,7 @@
 use crate::TokenUsage;
 use crate::pricing::{ModelPrice, PriceOutcome, cached_included_in_input, price_usage};
 
-pub const CATALOGUE_VERSION: &str = "1.0.0";
+pub const CATALOGUE_VERSION: &str = "1.1.0";
 
 fn mp(
     provider: &str,
@@ -37,11 +37,10 @@ fn mp(
 /// Cache write (Anthropic) = 1.25x input (5m TTL); cache read = 0.1x input.
 pub fn bundled_catalogue() -> Vec<ModelPrice> {
     vec![
-        // ---- Anthropic ----
         mp(
             "anthropic",
             "claude-opus-4-1",
-            Some("opus"),
+            Some("opus-legacy"),
             1500,
             7500,
             Some(150),
@@ -52,7 +51,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         mp(
             "anthropic",
             "claude-opus-4",
-            Some("opus"),
+            Some("opus-legacy"),
             1500,
             7500,
             Some(150),
@@ -62,8 +61,41 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         ),
         mp(
             "anthropic",
+            "claude-opus-4-5",
+            Some("opus-current"),
+            500,
+            2500,
+            Some(50),
+            Some(625),
+            None,
+            true,
+        ),
+        mp(
+            "anthropic",
+            "claude-opus-5",
+            Some("opus-current"),
+            500,
+            2500,
+            Some(50),
+            Some(625),
+            None,
+            true,
+        ),
+        mp(
+            "anthropic",
+            "claude-opus-5-5",
+            Some("opus55"),
+            400,
+            2000,
+            Some(20),
+            Some(500),
+            None,
+            true,
+        ),
+        mp(
+            "anthropic",
             "claude-sonnet-4-5",
-            Some("sonnet"),
+            Some("sonnet-legacy"),
             300,
             1500,
             Some(30),
@@ -74,7 +106,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         mp(
             "anthropic",
             "claude-sonnet-4",
-            Some("sonnet"),
+            Some("sonnet-legacy"),
             300,
             1500,
             Some(30),
@@ -84,8 +116,8 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         ),
         mp(
             "anthropic",
-            "claude-3-7-sonnet",
-            Some("sonnet"),
+            "claude-sonnet-4-6",
+            Some("sonnet-legacy"),
             300,
             1500,
             Some(30),
@@ -95,19 +127,30 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         ),
         mp(
             "anthropic",
-            "claude-3-5-sonnet",
-            Some("sonnet"),
-            300,
-            1500,
-            Some(30),
-            Some(375),
+            "claude-sonnet-5",
+            Some("sonnet-current"),
+            200,
+            1000,
+            Some(20),
+            Some(250),
+            None,
+            true,
+        ),
+        mp(
+            "anthropic",
+            "claude-sonnet-5-5",
+            Some("sonnet55"),
+            200,
+            1000,
+            Some(10),
+            Some(250),
             None,
             true,
         ),
         mp(
             "anthropic",
             "claude-haiku-4-5",
-            Some("haiku"),
+            Some("haiku-current"),
             100,
             500,
             Some(10),
@@ -117,38 +160,136 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         ),
         mp(
             "anthropic",
+            "claude-haiku-5-5",
+            Some("haiku55"),
+            10,
+            50,
+            Some(1),
+            Some(13),
+            None,
+            true,
+        ),
+        mp(
+            "anthropic",
+            "claude-3-7-sonnet",
+            Some("sonnet-legacy"),
+            300,
+            1500,
+            Some(30),
+            Some(375),
+            None,
+            false,
+        ),
+        mp(
+            "anthropic",
+            "claude-3-5-sonnet",
+            Some("sonnet-legacy"),
+            300,
+            1500,
+            Some(30),
+            Some(375),
+            None,
+            false,
+        ),
+        mp(
+            "anthropic",
             "claude-3-5-haiku",
-            Some("haiku"),
+            Some("haiku-legacy"),
             80,
             400,
             Some(8),
             Some(100),
             None,
-            true,
+            false,
         ),
         mp(
             "anthropic",
             "claude-3-opus",
-            Some("opus"),
+            Some("opus-legacy"),
             1500,
             7500,
             Some(150),
             Some(1875),
             None,
-            true,
+            false,
         ),
         mp(
             "anthropic",
             "claude-3-haiku",
-            Some("haiku"),
+            Some("haiku-legacy"),
             25,
             125,
             Some(3),
             Some(31),
             None,
+            false,
+        ),
+        mp(
+            "openai",
+            "gpt-6.2-astra",
+            Some("gpt-astra"),
+            800,
+            4000,
+            None,
+            None,
+            Some(40),
             true,
         ),
-        // ---- OpenAI ----
+        mp(
+            "openai",
+            "gpt-5.4-mini",
+            Some("gpt-54mini"),
+            75,
+            450,
+            None,
+            None,
+            Some(8),
+            true,
+        ),
+        mp(
+            "openai",
+            "gpt-5.4-nano",
+            Some("gpt-54nano"),
+            20,
+            125,
+            None,
+            None,
+            Some(2),
+            true,
+        ),
+        mp(
+            "openai",
+            "gpt-5.3-codex",
+            Some("gpt-codex53"),
+            175,
+            1400,
+            None,
+            None,
+            Some(18),
+            true,
+        ),
+        mp(
+            "openai",
+            "gpt-5.2",
+            Some("gpt-52"),
+            175,
+            1400,
+            None,
+            None,
+            Some(18),
+            true,
+        ),
+        mp(
+            "openai",
+            "gpt-5.1",
+            Some("gpt-5"),
+            125,
+            1000,
+            None,
+            None,
+            Some(13),
+            true,
+        ),
         mp(
             "openai",
             "gpt-5",
@@ -169,7 +310,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
             None,
             None,
             Some(13),
-            true,
+            false,
         ),
         mp(
             "openai",
@@ -196,7 +337,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         mp(
             "openai",
             "gpt-4.1",
-            Some("gpt-4.1"),
+            Some("gpt-41"),
             200,
             800,
             None,
@@ -207,7 +348,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         mp(
             "openai",
             "gpt-4.1-mini",
-            Some("gpt-4.1-mini"),
+            Some("gpt-41mini"),
             40,
             160,
             None,
@@ -218,7 +359,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         mp(
             "openai",
             "gpt-4.1-nano",
-            Some("gpt-4.1-nano"),
+            Some("gpt-41nano"),
             10,
             40,
             None,
@@ -282,18 +423,6 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
             true,
         ),
         mp(
-            "openai",
-            "codex-mini-latest",
-            Some("gpt-5"),
-            150,
-            600,
-            None,
-            None,
-            Some(38),
-            false,
-        ),
-        // ---- Google ----
-        mp(
             "google",
             "gemini-2.5-pro",
             Some("gemini-pro"),
@@ -335,77 +464,63 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
             None,
             None,
             None,
-            true,
+            false,
         ),
         mp(
             "google",
-            "gemini-2.0-flash-lite",
-            Some("gemini-flash"),
-            8,
-            32,
+            "gemini-3.8-flash",
+            Some("gemini-3-flash"),
+            75,
+            375,
             None,
             None,
-            None,
-            false,
-        ),
-        // ---- xAI ----
-        mp(
-            "xai",
-            "grok-4",
-            Some("grok"),
-            300,
-            1500,
-            None,
-            None,
-            None,
-            false,
+            Some(8),
+            true,
         ),
         mp(
             "xai",
-            "grok-3",
+            "grok-4.3",
             Some("grok"),
-            300,
-            1500,
+            125,
+            250,
             None,
             None,
-            None,
-            false,
+            Some(20),
+            true,
         ),
         mp(
             "xai",
-            "grok-3-mini",
-            Some("grok"),
-            30,
-            50,
+            "grok-4.7",
+            Some("grok47"),
+            200,
+            600,
             None,
             None,
-            None,
-            false,
-        ),
-        // ---- DeepSeek (published API prices, USD) ----
-        mp(
-            "deepseek",
-            "deepseek-chat",
-            Some("deepseek"),
-            28,
-            42,
-            Some(3),
-            None,
-            None,
-            false,
+            Some(50),
+            true,
         ),
         mp(
             "deepseek",
-            "deepseek-reasoner",
-            Some("deepseek"),
-            55,
-            219,
-            Some(14),
+            "deepseek-flash",
+            Some("deepseek-flash"),
+            15,
+            60,
+            Some(0),
             None,
             None,
-            false,
+            true,
         ),
-        // ---- OpenCode Zen free endpoints: genuinely $0 ----
+        mp(
+            "deepseek",
+            "deepseek-v4-pro",
+            Some("deepseek-pro"),
+            66,
+            198,
+            Some(2),
+            None,
+            None,
+            true,
+        ),
         mp(
             "opencode",
             "minimax-m2.5-free",
@@ -419,7 +534,7 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
         ),
         mp(
             "opencode",
-            "big-pickle-free",
+            "big-pickle",
             Some("free"),
             0,
             0,
@@ -434,26 +549,60 @@ pub fn bundled_catalogue() -> Vec<ModelPrice> {
 /// Family inference rules, most specific first. Used only when no exact
 /// model-id match exists (dated snapshots, provider aliases).
 const FAMILY_RULES: &[(&str, &str)] = &[
-    ("opus", "opus"),
-    ("sonnet", "sonnet"),
-    ("haiku", "haiku"),
+    // Anthropic: version-aware tiers (specific first).
+    ("opus-5-5", "opus55"),
+    ("opus-5.5", "opus55"),
+    ("opus-5", "opus-current"),
+    ("opus-4-8", "opus-current"),
+    ("opus-4-7", "opus-current"),
+    ("opus-4-6", "opus-current"),
+    ("opus-4-5", "opus-current"),
+    ("opus-4-1", "opus-legacy"),
+    ("opus-4", "opus-legacy"),
+    ("opus", "opus-current"),
+    ("sonnet-5-5", "sonnet55"),
+    ("sonnet-5.5", "sonnet55"),
+    ("sonnet-5", "sonnet-current"),
+    ("sonnet-4", "sonnet-legacy"),
+    ("sonnet", "sonnet-legacy"),
+    ("haiku-5-5", "haiku55"),
+    ("haiku-5.5", "haiku55"),
+    ("haiku-4-5", "haiku-current"),
+    ("haiku", "haiku-current"),
+    // OpenAI.
+    ("gpt-6.2", "gpt-astra"),
+    ("gpt-5.4-mini", "gpt-54mini"),
+    ("gpt-5.4-nano", "gpt-54nano"),
+    ("gpt-5.4", "gpt-54mini"),
+    ("gpt-5.3-codex", "gpt-codex53"),
+    ("gpt-5.2", "gpt-52"),
     ("gpt-5-mini", "gpt-5-mini"),
     ("gpt-5-nano", "gpt-5-nano"),
+    ("codex", "gpt-5"),
     ("gpt-5", "gpt-5"),
-    ("gpt-4.1-mini", "gpt-4.1-mini"),
-    ("gpt-4.1-nano", "gpt-4.1-nano"),
-    ("gpt-4.1", "gpt-4.1"),
+    ("gpt-4.1-mini", "gpt-41mini"),
+    ("gpt-4.1-nano", "gpt-41nano"),
+    ("gpt-4.1", "gpt-41"),
     ("gpt-4o-mini", "gpt-4o-mini"),
     ("gpt-4o", "gpt-4o"),
     ("o4-mini", "o-series"),
     ("o3-mini", "o-series"),
     ("o3", "o-series"),
-    ("codex", "gpt-5"),
+    // Google (gemini-3 handled specially in resolve_price).
     ("gemini-2.5-flash-lite", "gemini-flash"),
     ("gemini-2.5-flash", "gemini-flash"),
     ("gemini-2.5-pro", "gemini-pro"),
+    ("gemini-2.0-flash", "gemini-flash"),
     ("gemini", "gemini-flash"),
+    // xAI: retired grok-3/grok-4 ids are routed to grok-4.3 rates by xAI.
+    ("grok-4.7", "grok47"),
+    ("grok-4", "grok"),
     ("grok", "grok"),
+    // DeepSeek: legacy v4-flash ids are served by deepseek-flash.
+    ("deepseek-v4-pro", "deepseek-pro"),
+    ("deepseek-v4-flash", "deepseek-flash"),
+    ("deepseek-flash", "deepseek-flash"),
+    ("deepseek", "deepseek-flash"),
 ];
 
 /// Resolve a price for (provider, model_id). Returns (price, exact_match).
@@ -481,6 +630,19 @@ pub fn resolve_price<'a>(
         {
             return Some((p, true));
         }
+    }
+    // Gemini 3.x: flash variants resolve to the verified 3.8 Flash tier;
+    // other 3.x tiers (e.g. pro previews) have no verified price -> None.
+    if model_lc.contains("gemini-3") {
+        if model_lc.contains("flash") {
+            if let Some(p) = catalogue
+                .iter()
+                .find(|p| p.family.as_deref() == Some("gemini-3-flash"))
+            {
+                return Some((p, false));
+            }
+        }
+        return None;
     }
     // Family inference.
     for (needle, family) in FAMILY_RULES {
@@ -540,12 +702,12 @@ pub fn fx_rate(from: &str, to: &str) -> Option<(i64, i64)> {
     use std::collections::HashMap;
     let mut m: HashMap<(&str, &str), (i64, i64)> = HashMap::new();
     m.insert(("USD", "USD"), (1, 1));
-    m.insert(("USD", "INR"), (167, 2)); // 83.50
-    m.insert(("USD", "EUR"), (92, 100)); // 0.92
-    m.insert(("USD", "GBP"), (79, 100)); // 0.79
-    m.insert(("INR", "USD"), (2, 167));
-    m.insert(("EUR", "USD"), (100, 92));
-    m.insert(("GBP", "USD"), (100, 79));
+    m.insert(("USD", "INR"), (2319, 25)); // 92.76 (2026-12-10)
+    m.insert(("USD", "EUR"), (93, 100)); // 0.93 (2026-12-10)
+    m.insert(("USD", "GBP"), (31, 40)); // 0.775 (2026-12-10)
+    m.insert(("INR", "USD"), (25, 2319));
+    m.insert(("EUR", "USD"), (100, 93));
+    m.insert(("GBP", "USD"), (40, 31));
     let f = from.to_ascii_uppercase();
     let t = to.to_ascii_uppercase();
     if f == t {

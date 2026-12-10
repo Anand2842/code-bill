@@ -3,6 +3,72 @@
   "models": [
     {
       "provider": "openai",
+      "model_id": "gpt-6.2-astra",
+      "family": "gpt-astra",
+      "input_per_million": 800,
+      "output_per_million": 4000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 40,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.4-mini",
+      "family": "gpt-54mini",
+      "input_per_million": 75,
+      "output_per_million": 450,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 8,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.4-nano",
+      "family": "gpt-54nano",
+      "input_per_million": 20,
+      "output_per_million": 125,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 2,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.3-codex",
+      "family": "gpt-codex53",
+      "input_per_million": 175,
+      "output_per_million": 1400,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 18,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.2",
+      "family": "gpt-52",
+      "input_per_million": 175,
+      "output_per_million": 1400,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 18,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.1",
+      "family": "gpt-5",
+      "input_per_million": 125,
+      "output_per_million": 1000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 13,
+      "verified": true
+    },
+    {
+      "provider": "openai",
       "model_id": "gpt-5",
       "family": "gpt-5",
       "input_per_million": 125,
@@ -21,7 +87,7 @@
       "cache_read_per_million": null,
       "cache_write_per_million": null,
       "cached_input_per_million": 13,
-      "verified": true
+      "verified": false
     },
     {
       "provider": "openai",
@@ -48,7 +114,7 @@
     {
       "provider": "openai",
       "model_id": "gpt-4.1",
-      "family": "gpt-4.1",
+      "family": "gpt-41",
       "input_per_million": 200,
       "output_per_million": 800,
       "cache_read_per_million": null,
@@ -59,7 +125,7 @@
     {
       "provider": "openai",
       "model_id": "gpt-4.1-mini",
-      "family": "gpt-4.1-mini",
+      "family": "gpt-41mini",
       "input_per_million": 40,
       "output_per_million": 160,
       "cache_read_per_million": null,
@@ -70,7 +136,7 @@
     {
       "provider": "openai",
       "model_id": "gpt-4.1-nano",
-      "family": "gpt-4.1-nano",
+      "family": "gpt-41nano",
       "input_per_million": 10,
       "output_per_million": 40,
       "cache_read_per_million": null,
@@ -132,17 +198,6 @@
       "cache_write_per_million": null,
       "cached_input_per_million": 28,
       "verified": true
-    },
-    {
-      "provider": "openai",
-      "model_id": "codex-mini-latest",
-      "family": "gpt-5",
-      "input_per_million": 150,
-      "output_per_million": 600,
-      "cache_read_per_million": null,
-      "cache_write_per_million": null,
-      "cached_input_per_million": 38,
-      "verified": false
     }
   ]
 }

@@ -414,13 +414,13 @@ mod tests {
     #[test]
     fn convert_via_config() {
         let cfg = crate::config::Config::default();
-        // $1.00 -> INR 83.50 => 8350 paise
-        assert_eq!(to_currency(&cfg, 100, "INR"), 8350);
+        // $1.00 -> INR 92.76 => 9276 paise (2026-12-10 rate)
+        assert_eq!(to_currency(&cfg, 100, "INR"), 9276);
         assert_eq!(to_currency(&cfg, 100, "USD"), 100);
         // 480000 paise (Rs 4800) -> USD: 480000 *2/167 = 5748.50 -> 5749? (round half up: 960000/167=5748.5 -> 5749)
         assert_eq!(
             convert_between(&cfg, 480000, "INR", "USD"),
-            convert_minor(480000, 2, 167)
+            convert_minor(480000, 25, 2319)
         );
     }
 }

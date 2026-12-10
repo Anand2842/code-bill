@@ -1,13 +1,14 @@
 {
-  "catalogue_version": "1.0.0",
+  "catalogue_version": "1.1.0",
   "currency": "USD",
   "unit": "minor_per_million_tokens",
-  "note": "Published provider API prices in USD cents per 1M tokens. verified=true means checked against the provider public pricing page by a maintainer. Cache write (Anthropic) = 5m TTL rate. OpenAI cached_input is the cached-input rate.",
+  "verified_at": "2026-12-10",
+  "note": "Prices verified 2026-12-10 against official provider pricing pages (docs/PRICING.md lists sources). verified=false = historical launch-era price, not on current pages. Anthropic cache_write = 5m TTL rate. OpenAI/xAI cached_input = cached-input rate (subset of input). Gemini 2.5 Pro = <=200k tier. Gemini 3.8 Flash promo thru 2026-12-31. DeepSeek = off-peak rates (peak = 2x). Retired xAI grok-3/grok-4 ids resolve via family rules to grok-4.3 rates (their current billed routing).",
   "models": [
     {
       "provider": "anthropic",
       "model_id": "claude-opus-4-1",
-      "family": "opus",
+      "family": "opus-legacy",
       "input_per_million": 1500,
       "output_per_million": 7500,
       "cache_read_per_million": 150,
@@ -18,7 +19,7 @@
     {
       "provider": "anthropic",
       "model_id": "claude-opus-4",
-      "family": "opus",
+      "family": "opus-legacy",
       "input_per_million": 1500,
       "output_per_million": 7500,
       "cache_read_per_million": 150,
@@ -28,8 +29,41 @@
     },
     {
       "provider": "anthropic",
+      "model_id": "claude-opus-4-5",
+      "family": "opus-current",
+      "input_per_million": 500,
+      "output_per_million": 2500,
+      "cache_read_per_million": 50,
+      "cache_write_per_million": 625,
+      "cached_input_per_million": null,
+      "verified": true
+    },
+    {
+      "provider": "anthropic",
+      "model_id": "claude-opus-5",
+      "family": "opus-current",
+      "input_per_million": 500,
+      "output_per_million": 2500,
+      "cache_read_per_million": 50,
+      "cache_write_per_million": 625,
+      "cached_input_per_million": null,
+      "verified": true
+    },
+    {
+      "provider": "anthropic",
+      "model_id": "claude-opus-5-5",
+      "family": "opus55",
+      "input_per_million": 400,
+      "output_per_million": 2000,
+      "cache_read_per_million": 20,
+      "cache_write_per_million": 500,
+      "cached_input_per_million": null,
+      "verified": true
+    },
+    {
+      "provider": "anthropic",
       "model_id": "claude-sonnet-4-5",
-      "family": "sonnet",
+      "family": "sonnet-legacy",
       "input_per_million": 300,
       "output_per_million": 1500,
       "cache_read_per_million": 30,
@@ -40,7 +74,7 @@
     {
       "provider": "anthropic",
       "model_id": "claude-sonnet-4",
-      "family": "sonnet",
+      "family": "sonnet-legacy",
       "input_per_million": 300,
       "output_per_million": 1500,
       "cache_read_per_million": 30,
@@ -50,8 +84,8 @@
     },
     {
       "provider": "anthropic",
-      "model_id": "claude-3-7-sonnet",
-      "family": "sonnet",
+      "model_id": "claude-sonnet-4-6",
+      "family": "sonnet-legacy",
       "input_per_million": 300,
       "output_per_million": 1500,
       "cache_read_per_million": 30,
@@ -61,19 +95,30 @@
     },
     {
       "provider": "anthropic",
-      "model_id": "claude-3-5-sonnet",
-      "family": "sonnet",
-      "input_per_million": 300,
-      "output_per_million": 1500,
-      "cache_read_per_million": 30,
-      "cache_write_per_million": 375,
+      "model_id": "claude-sonnet-5",
+      "family": "sonnet-current",
+      "input_per_million": 200,
+      "output_per_million": 1000,
+      "cache_read_per_million": 20,
+      "cache_write_per_million": 250,
+      "cached_input_per_million": null,
+      "verified": true
+    },
+    {
+      "provider": "anthropic",
+      "model_id": "claude-sonnet-5-5",
+      "family": "sonnet55",
+      "input_per_million": 200,
+      "output_per_million": 1000,
+      "cache_read_per_million": 10,
+      "cache_write_per_million": 250,
       "cached_input_per_million": null,
       "verified": true
     },
     {
       "provider": "anthropic",
       "model_id": "claude-haiku-4-5",
-      "family": "haiku",
+      "family": "haiku-current",
       "input_per_million": 100,
       "output_per_million": 500,
       "cache_read_per_million": 10,
@@ -83,35 +128,134 @@
     },
     {
       "provider": "anthropic",
+      "model_id": "claude-haiku-5-5",
+      "family": "haiku55",
+      "input_per_million": 10,
+      "output_per_million": 50,
+      "cache_read_per_million": 1,
+      "cache_write_per_million": 13,
+      "cached_input_per_million": null,
+      "verified": true
+    },
+    {
+      "provider": "anthropic",
+      "model_id": "claude-3-7-sonnet",
+      "family": "sonnet-legacy",
+      "input_per_million": 300,
+      "output_per_million": 1500,
+      "cache_read_per_million": 30,
+      "cache_write_per_million": 375,
+      "cached_input_per_million": null,
+      "verified": false
+    },
+    {
+      "provider": "anthropic",
+      "model_id": "claude-3-5-sonnet",
+      "family": "sonnet-legacy",
+      "input_per_million": 300,
+      "output_per_million": 1500,
+      "cache_read_per_million": 30,
+      "cache_write_per_million": 375,
+      "cached_input_per_million": null,
+      "verified": false
+    },
+    {
+      "provider": "anthropic",
       "model_id": "claude-3-5-haiku",
-      "family": "haiku",
+      "family": "haiku-legacy",
       "input_per_million": 80,
       "output_per_million": 400,
       "cache_read_per_million": 8,
       "cache_write_per_million": 100,
       "cached_input_per_million": null,
-      "verified": true
+      "verified": false
     },
     {
       "provider": "anthropic",
       "model_id": "claude-3-opus",
-      "family": "opus",
+      "family": "opus-legacy",
       "input_per_million": 1500,
       "output_per_million": 7500,
       "cache_read_per_million": 150,
       "cache_write_per_million": 1875,
       "cached_input_per_million": null,
-      "verified": true
+      "verified": false
     },
     {
       "provider": "anthropic",
       "model_id": "claude-3-haiku",
-      "family": "haiku",
+      "family": "haiku-legacy",
       "input_per_million": 25,
       "output_per_million": 125,
       "cache_read_per_million": 3,
       "cache_write_per_million": 31,
       "cached_input_per_million": null,
+      "verified": false
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-6.2-astra",
+      "family": "gpt-astra",
+      "input_per_million": 800,
+      "output_per_million": 4000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 40,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.4-mini",
+      "family": "gpt-54mini",
+      "input_per_million": 75,
+      "output_per_million": 450,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 8,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.4-nano",
+      "family": "gpt-54nano",
+      "input_per_million": 20,
+      "output_per_million": 125,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 2,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.3-codex",
+      "family": "gpt-codex53",
+      "input_per_million": 175,
+      "output_per_million": 1400,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 18,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.2",
+      "family": "gpt-52",
+      "input_per_million": 175,
+      "output_per_million": 1400,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 18,
+      "verified": true
+    },
+    {
+      "provider": "openai",
+      "model_id": "gpt-5.1",
+      "family": "gpt-5",
+      "input_per_million": 125,
+      "output_per_million": 1000,
+      "cache_read_per_million": null,
+      "cache_write_per_million": null,
+      "cached_input_per_million": 13,
       "verified": true
     },
     {
@@ -134,7 +278,7 @@
       "cache_read_per_million": null,
       "cache_write_per_million": null,
       "cached_input_per_million": 13,
-      "verified": true
+      "verified": false
     },
     {
       "provider": "openai",
@@ -161,7 +305,7 @@
     {
       "provider": "openai",
       "model_id": "gpt-4.1",
-      "family": "gpt-4.1",
+      "family": "gpt-41",
       "input_per_million": 200,
       "output_per_million": 800,
       "cache_read_per_million": null,
@@ -172,7 +316,7 @@
     {
       "provider": "openai",
       "model_id": "gpt-4.1-mini",
-      "family": "gpt-4.1-mini",
+      "family": "gpt-41mini",
       "input_per_million": 40,
       "output_per_million": 160,
       "cache_read_per_million": null,
@@ -183,7 +327,7 @@
     {
       "provider": "openai",
       "model_id": "gpt-4.1-nano",
-      "family": "gpt-4.1-nano",
+      "family": "gpt-41nano",
       "input_per_million": 10,
       "output_per_million": 40,
       "cache_read_per_million": null,
@@ -247,17 +391,6 @@
       "verified": true
     },
     {
-      "provider": "openai",
-      "model_id": "codex-mini-latest",
-      "family": "gpt-5",
-      "input_per_million": 150,
-      "output_per_million": 600,
-      "cache_read_per_million": null,
-      "cache_write_per_million": null,
-      "cached_input_per_million": 38,
-      "verified": false
-    },
-    {
       "provider": "google",
       "model_id": "gemini-2.5-pro",
       "family": "gemini-pro",
@@ -299,73 +432,62 @@
       "cache_read_per_million": null,
       "cache_write_per_million": null,
       "cached_input_per_million": null,
-      "verified": true
+      "verified": false
     },
     {
       "provider": "google",
-      "model_id": "gemini-2.0-flash-lite",
-      "family": "gemini-flash",
-      "input_per_million": 8,
-      "output_per_million": 32,
+      "model_id": "gemini-3.8-flash",
+      "family": "gemini-3-flash",
+      "input_per_million": 75,
+      "output_per_million": 375,
       "cache_read_per_million": null,
       "cache_write_per_million": null,
-      "cached_input_per_million": null,
-      "verified": false
+      "cached_input_per_million": 8,
+      "verified": true
     },
     {
       "provider": "xai",
-      "model_id": "grok-4",
+      "model_id": "grok-4.3",
       "family": "grok",
-      "input_per_million": 300,
-      "output_per_million": 1500,
+      "input_per_million": 125,
+      "output_per_million": 250,
       "cache_read_per_million": null,
       "cache_write_per_million": null,
-      "cached_input_per_million": null,
-      "verified": false
+      "cached_input_per_million": 20,
+      "verified": true
     },
     {
       "provider": "xai",
-      "model_id": "grok-3",
-      "family": "grok",
-      "input_per_million": 300,
-      "output_per_million": 1500,
+      "model_id": "grok-4.7",
+      "family": "grok47",
+      "input_per_million": 200,
+      "output_per_million": 600,
       "cache_read_per_million": null,
       "cache_write_per_million": null,
-      "cached_input_per_million": null,
-      "verified": false
-    },
-    {
-      "provider": "xai",
-      "model_id": "grok-3-mini",
-      "family": "grok",
-      "input_per_million": 30,
-      "output_per_million": 50,
-      "cache_read_per_million": null,
-      "cache_write_per_million": null,
-      "cached_input_per_million": null,
-      "verified": false
+      "cached_input_per_million": 50,
+      "verified": true
     },
     {
       "provider": "deepseek",
-      "model_id": "deepseek-chat",
-      "family": "deepseek",
-      "input_per_million": 28,
-      "output_per_million": 42,
-      "cache_read_per_million": 3,
+      "model_id": "deepseek-flash",
+      "family": "deepseek-flash",
+      "input_per_million": 15,
+      "output_per_million": 60,
+      "cache_read_per_million": 0,
       "cache_write_per_million": null,
       "cached_input_per_million": null,
-      "verified": false
+      "verified": true
     },
     {
       "provider": "deepseek",
-      "model_id": "deepseek-reasoner",
-      "family": "deepseek",
-      "input_per_million": 55,
-      "output_per_million": 219,
-      "cache_read_per_million": 14,
+      "model_id": "deepseek-v4-pro",
+      "family": "deepseek-pro",
+      "input_per_million": 66,
+      "output_per_million": 198,
+      "cache_read_per_million": 2,
       "cache_write_per_million": null,
       "cached_input_per_million": null,
-      "verified": false
+      "verified": true
     },
     {
       "provider": "opencode",
@@ -380,7 +502,7 @@
     },
     {
       "provider": "opencode",
-      "model_id": "big-pickle-free",
+      "model_id": "big-pickle",
       "family": "free",
       "input_per_million": 0,
       "output_per_million": 0,
@@ -392,16 +514,16 @@
   ],
   "fx": {
     "USD_INR": {
-      "num": 167,
-      "den": 2
+      "num": 2319,
+      "den": 25
     },
     "USD_EUR": {
-      "num": 92,
+      "num": 93,
       "den": 100
     },
     "USD_GBP": {
-      "num": 79,
-      "den": 100
+      "num": 31,
+      "den": 40
     }
   }
 }

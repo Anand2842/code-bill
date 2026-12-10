@@ -147,7 +147,10 @@ pub fn price_usage(
 
 /// True when the provider reports cached tokens inside the input total.
 pub fn cached_included_in_input(provider: &str) -> bool {
-    matches!(provider.to_ascii_lowercase().as_str(), "openai" | "codex")
+    matches!(
+        provider.to_ascii_lowercase().as_str(),
+        "openai" | "codex" | "xai"
+    )
 }
 
 #[cfg(test)]

@@ -14,7 +14,7 @@
     },
     {
       "provider": "opencode",
-      "model_id": "big-pickle-free",
+      "model_id": "big-pickle",
       "family": "free",
       "input_per_million": 0,
       "output_per_million": 0,
