@@ -36,25 +36,25 @@ jobs:
     permissions: { contents: write }
     steps:
       - uses: actions/download-artifact@v4
-        with:
-          path: artifacts
-          merge-multiple: true
-      - name: Rename + checksums
+        with: { path: artifacts }
+      - name: Stage flat release files + checksums
         run: |
-          cd artifacts
-          for d in devmeter-*; do :; done
-          ls -la
-          # normalize names to devmeter-<triple>[.exe]
-          for f in devmeter-*/devmeter devmeter-*/devmeter.exe; do
-            [ -f "$f" ] || continue
-            d=$(dirname "$f"); t=${d#devmeter-}
-            ext=""; case "$f" in *.exe) ext=.exe;; esac
-            mv "$f" "devmeter-$t$ext"
+          mkdir -p release-files
+          for d in artifacts/devmeter-*; do
+            [ -d "$d" ] || continue
+            t=$(basename "$d"); t=${t#devmeter-}
+            for bin in "$d"/devmeter "$d"/devmeter.exe; do
+              [ -f "$bin" ] || continue
+              ext=""; case "$bin" in *.exe) ext=.exe;; esac
+              mv "$bin" "release-files/devmeter-$t$ext"
+            done
           done
-          sha256sum devmeter-* > SHA256SUMS || shasum -a 256 devmeter-* > SHA256SUMS
+          cd release-files
+          ls -la
+          sha256sum devmeter-* > SHA256SUMS
           cat SHA256SUMS
       - uses: softprops/action-gh-release@v2
         with:
           files: |
-            artifacts/devmeter-*
-            artifacts/SHA256SUMS
+            release-files/devmeter-*
+            release-files/SHA256SUMS
