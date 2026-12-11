@@ -3,6 +3,8 @@
 Shared interface (`crates/collectors/src/lib.rs`): `detect`,
 `discover_sources`, `collect(source, cursor, attribute)`, `health_check`.
 Cursors are opaque JSON persisted per source in `collector_cursors`.
+File sources are streamed line-by-line (bounded memory regardless of
+transcript size — measured ~10 MB peak even on 300 MB rollouts).
 
 All formats below were verified against real installations on the
 development machine; sanitized fixtures live in `fixtures/`.

@@ -82,14 +82,19 @@ pub trait UsageCollector: Send + Sync {
     fn health_check(&self) -> Result<CollectorHealth>;
 }
 
-/// Read complete lines from `path` starting at byte `offset`.
-/// Returns (lines, next_offset). A trailing partial line (no newline) is
-/// left for the next read. If the file shrank below offset (rotation /
-/// rewrite), reading restarts at 0 and `restarted` is true.
-pub fn read_complete_lines(
+/// Stream complete lines from `path` starting at byte `offset`, invoking
+/// `f` per line. Memory is O(longest line): file contents are never
+/// materialized whole (transcripts can be 300MB+; whole-file reads get
+/// the process jetsam-killed on memory-constrained machines).
+/// Returns (next_offset_after_last_complete_line, restarted_from_zero).
+/// A trailing partial line (no newline) is left for the next read. If the
+/// file shrank below offset (rotation/rewrite), reading restarts at 0.
+pub fn for_each_complete_line(
     path: &std::path::Path,
     offset: u64,
-) -> Result<(Vec<String>, u64, bool)> {
+    mut f: impl FnMut(&str),
+) -> Result<(u64, bool)> {
+    use std::io::{BufRead, BufReader, Seek, SeekFrom};
     let metadata = std::fs::metadata(path)
         .map_err(|e| CollectorError::Io(format!("{}: {e}", path.display())))?;
     let (start, restarted) = if metadata.len() < offset {
@@ -98,30 +103,72 @@ pub fn read_complete_lines(
         (offset, false)
     };
     if metadata.len() == start {
-        return Ok((Vec::new(), start, restarted));
+        return Ok((start, restarted));
     }
-    use std::io::{Read, Seek, SeekFrom};
-    let mut f = std::fs::File::open(path)
+    let file = std::fs::File::open(path)
         .map_err(|e| CollectorError::Io(format!("{}: {e}", path.display())))?;
-    f.seek(SeekFrom::Start(start))
+    let mut reader = BufReader::with_capacity(64 * 1024, file);
+    reader
+        .seek(SeekFrom::Start(start))
         .map_err(|e| CollectorError::Io(e.to_string()))?;
-    let mut buf = vec![0u8; (metadata.len() - start) as usize];
-    f.read_exact(&mut buf)
-        .map_err(|e| CollectorError::Io(e.to_string()))?;
-    let text = String::from_utf8_lossy(&buf);
-    let last_nl = text.rfind('\n');
-    match last_nl {
-        None => Ok((Vec::new(), start, restarted)),
-        Some(idx) => {
-            let complete = &text[..=idx];
-            let lines: Vec<String> = complete
-                .lines()
-                .map(|l| l.trim_end_matches('\r').to_string())
-                .filter(|l| !l.is_empty())
-                .collect();
-            Ok((lines, start + (idx + 1) as u64, restarted))
+    let mut pos = start;
+    let mut complete = start;
+    let mut buf: Vec<u8> = Vec::new();
+    loop {
+        buf.clear();
+        let n = reader
+            .read_until(b'\n', &mut buf)
+            .map_err(|e| CollectorError::Io(e.to_string()))?;
+        if n == 0 {
+            break;
+        }
+        pos += n as u64;
+        if buf.last() == Some(&b'\n') {
+            complete = pos;
+            let text = String::from_utf8_lossy(&buf);
+            let line = text.trim_end_matches(['\n', '\r']);
+            if !line.is_empty() {
+                f(line);
+            }
+        } else {
+            break; // partial final line: leave for next read
         }
     }
+    Ok((complete, restarted))
+}
+
+/// Read complete lines from `path` starting at byte `offset` into a Vec.
+/// Convenience wrapper over `for_each_complete_line` (still O(file) memory;
+/// prefer the streaming form for large files). Returns (lines, next_offset,
+/// restarted_from_zero).
+pub fn read_complete_lines(
+    path: &std::path::Path,
+    offset: u64,
+) -> Result<(Vec<String>, u64, bool)> {
+    let mut lines = Vec::new();
+    let (next, restarted) = for_each_complete_line(path, offset, |l| lines.push(l.to_string()))?;
+    Ok((lines, next, restarted))
+}
+
+/// Read at most the first `n` lines of a file (bounded; for version probes).
+pub fn read_first_lines(path: &std::path::Path, n: usize) -> Vec<String> {
+    use std::io::{BufRead, BufReader};
+    let Ok(file) = std::fs::File::open(path) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for line in BufReader::with_capacity(64 * 1024, file).lines() {
+        match line {
+            Ok(l) => {
+                out.push(l);
+                if out.len() >= n {
+                    break;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    out
 }
 
 pub fn home_dir() -> PathBuf {
@@ -173,5 +220,47 @@ pub fn collector_by_id(id: &str) -> Option<Box<dyn UsageCollector>> {
         "codex" => Some(Box::new(codex::CodexCollector::new())),
         "opencode" => Some(Box::new(opencode::OpenCodeCollector::new())),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streams_complete_lines_only() {
+        let dir = std::env::temp_dir().join(format!("devmeter-stream-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("f.jsonl");
+        std::fs::write(&p, "a\nb\npartial-no-newline").unwrap();
+        let mut got = Vec::new();
+        let (next, restarted) = for_each_complete_line(&p, 0, |l| got.push(l.to_string())).unwrap();
+        assert_eq!(got, vec!["a", "b"]);
+        assert_eq!(next, 4); // only complete lines consumed
+        assert!(!restarted);
+        // complete the partial line, resume from cursor
+        std::fs::write(&p, "a\nb\npartial-no-newline\n").unwrap();
+        let mut got2 = Vec::new();
+        let (next2, _) = for_each_complete_line(&p, next, |l| got2.push(l.to_string())).unwrap();
+        assert_eq!(got2, vec!["partial-no-newline"]);
+        assert_eq!(next2, 23); // 4 + 18 + newline
+        // truncation below offset restarts at 0
+        std::fs::write(&p, "x\n").unwrap();
+        let mut got3 = Vec::new();
+        let (_, restarted3) =
+            for_each_complete_line(&p, next2, |l| got3.push(l.to_string())).unwrap();
+        assert!(restarted3);
+        assert_eq!(got3, vec!["x"]);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn first_lines_bounded() {
+        let dir = std::env::temp_dir().join(format!("devmeter-first-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("f.txt");
+        std::fs::write(&p, "1\n2\n3\n4\n").unwrap();
+        assert_eq!(read_first_lines(&p, 2), vec!["1", "2"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

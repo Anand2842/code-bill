@@ -51,7 +51,8 @@ impl UsageCollector for ClaudeCollector {
         let sources = self.discover_sources()?;
         let mut version: Option<String> = None;
         if let Some(first) = sources.first() {
-            if let Ok((lines, _, _)) = read_complete_lines(&first.path, 0) {
+            {
+                let lines = read_first_lines(&first.path, 50);
                 for line in lines.iter().take(50) {
                     if let Ok(v) = serde_json::from_str::<Value>(line) {
                         if let Some(ver) = v.get("version").and_then(|x| x.as_str()) {
@@ -102,16 +103,15 @@ impl UsageCollector for ClaudeCollector {
             .and_then(|c| c.get("offset"))
             .and_then(|v| v.as_u64())
             .unwrap_or(0);
-        let (lines, next_offset, restarted) = read_complete_lines(&source.path, offset)?;
         let mut events = Vec::new();
         let mut skipped = 0usize;
-        for line in &lines {
+        let (next_offset, restarted) = for_each_complete_line(&source.path, offset, |line| {
             match parse_line(line, source, attribute) {
                 Ok(Some(ev)) => events.push(ev),
                 Ok(None) => {}
                 Err(_) => skipped += 1,
             }
-        }
+        })?;
         Ok(CollectionResult {
             events,
             cursor: serde_json::json!({ "offset": next_offset }),

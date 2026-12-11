@@ -293,6 +293,19 @@ impl Ledger {
         client_id: Option<&str>,
     ) -> Result<ProjectRow> {
         if let Some(existing) = self.project_by_path(root_path)? {
+            // Re-registration with a client attaches it (init --client on an
+            // already-registered project must link, not silently no-op).
+            if let Some(cid) = client_id {
+                if existing.client_id.as_deref() != Some(cid) {
+                    self.conn.execute(
+                        "UPDATE projects SET client_id=?1 WHERE id=?2",
+                        params![cid, existing.id],
+                    )?;
+                    let mut updated = existing;
+                    updated.client_id = Some(cid.to_string());
+                    return Ok(updated);
+                }
+            }
             return Ok(existing);
         }
         let id = new_id();
@@ -1168,6 +1181,21 @@ mod tests {
         let s = db.summary(None, None, None, None, false).unwrap();
         assert_eq!(s.input_tokens, 100);
         assert_eq!(s.api_equivalent_usd_minor, 10);
+    }
+
+    #[test]
+    fn reregister_attaches_client() {
+        let db = Ledger::open_in_memory().unwrap();
+        let c = db.upsert_client("anand", None, "INR").unwrap();
+        let p1 = db
+            .upsert_project("/w/app", "app", "INR", false, None)
+            .unwrap();
+        assert!(p1.client_id.is_none());
+        let p2 = db
+            .upsert_project("/w/app", "app", "INR", false, Some(&c.id))
+            .unwrap();
+        assert_eq!(p2.client_id.as_deref(), Some(c.id.as_str()));
+        assert_eq!(db.list_projects().unwrap().len(), 1);
     }
 
     #[test]

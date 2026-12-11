@@ -51,7 +51,7 @@ uninstall.
 
 ## Tests
 
-- `cargo test --workspace`: **37 passed** (core 22, collectors 7, db 5, cli 3).
+- `cargo test --workspace`: **40 passed** (core 22, collectors 9, db 6, cli 3).
 - `cargo fmt --all --check`: clean. Zero build warnings.
 - Release binary builds (11 MB) for the host target; CI covers 5 targets.
 - End-to-end on real machine data (isolated `DEVMETER_HOME`):
@@ -66,6 +66,10 @@ uninstall.
   async-trait. Schemas, tables and semantics follow the PRD.
 - Ratatui TUI omitted (PRD marks it optional).
 - OpenCode reads in 20k-row batches per collect run.
+- Fixed post-release: `init --client` now links an already-registered
+  project; collectors stream files line-by-line (bounded memory — a
+  305 MB transcript previously spiked ~900 MB and could be jetsam-killed
+  on small machines; now ~10 MB peak).
 
 ## Known limitations
 

@@ -6,3 +6,8 @@
 pricing-signing.key
 /npm/node_modules
 .DS_Store
+
+# DevMeter local accounting exports
+.devmeter/usage.jsonl
+.devmeter/summary.json
+.devmeter/exports/

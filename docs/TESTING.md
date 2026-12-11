@@ -1,7 +1,7 @@
 # Testing
 
 ```bash
-cargo test --workspace     # 37 tests
+cargo test --workspace     # 40 tests
 cargo fmt --all --check
 ```
 
