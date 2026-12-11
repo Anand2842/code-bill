@@ -565,7 +565,9 @@ impl Ledger {
         let col = match column {
             "agent" => "agent_id",
             "model" => "model_id",
-            "project" => "COALESCE(project_id,'unassigned')",
+            "project" => {
+                "COALESCE((SELECT name FROM projects WHERE projects.id=usage_events.project_id),'unassigned')"
+            }
             "provider" => {
                 "COALESCE((SELECT provider_id FROM models WHERE models.id=usage_events.model_id),'unknown')"
             }
@@ -1196,6 +1198,30 @@ mod tests {
             .unwrap();
         assert_eq!(p2.client_id.as_deref(), Some(c.id.as_str()));
         assert_eq!(db.list_projects().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn breakdown_by_project_uses_names() {
+        let db = Ledger::open_in_memory().unwrap();
+        let proj = db
+            .upsert_project("/w/app", "my-app", "INR", false, None)
+            .unwrap();
+        let mut ev = sample_event("msg-bd");
+        ev.attribution.project_id = Some(proj.id.clone());
+        db.insert_event(&ev, Some(10), None, None).unwrap();
+        db.insert_event(&sample_event("msg-bd2"), Some(5), None, None)
+            .unwrap();
+        let rows = db.breakdown_by("project", None).unwrap();
+        let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
+        assert!(
+            names.contains(&"my-app"),
+            "expected project name, got {names:?}"
+        );
+        assert!(names.contains(&"unassigned"));
+        assert!(
+            !rows.iter().any(|r| r.0.len() == 36 && r.0.contains('-')),
+            "uuid leaked: {names:?}"
+        );
     }
 
     #[test]
