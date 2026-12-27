@@ -680,12 +680,12 @@ pub fn price_with_catalogue(
             match (out, exact) {
                 (
                     PriceOutcome::Priced {
-                        usd_minor,
+                        usd_exact,
                         pricing_version,
                     },
                     false,
                 ) => PriceOutcome::FamilyPriced {
-                    usd_minor,
+                    usd_exact,
                     pricing_version,
                     family: price.family.clone().unwrap_or_else(|| "unknown".into()),
                 },

@@ -1,6 +1,7 @@
 //! Local dashboard: Axum server on 127.0.0.1 serving static HTML + JSON API
 //! reading the real ledger. No Node, no build step.
 
+use crate::config::Config;
 use axum::{Json, Router, extract::State, http::header, routing::get};
 use devmeter_db::Ledger;
 use std::sync::{Arc, Mutex};
@@ -8,6 +9,7 @@ use std::sync::{Arc, Mutex};
 pub struct AppState {
     pub db: Arc<Mutex<Ledger>>,
     pub catalogue_version: String,
+    pub cfg: Config,
 }
 
 const INDEX_HTML: &str = include_str!("../../../dashboard/index.html");
@@ -17,6 +19,7 @@ pub fn router(state: AppState) -> Router {
         .route("/", get(index))
         .route("/index.html", get(index))
         .route("/api/overview", get(overview))
+        .route("/api/costs", get(client_costs))
         .route("/api/projects", get(projects))
         .route("/api/ledger", get(ledger_recent))
         .route("/api/subscriptions", get(subscriptions))
@@ -82,6 +85,23 @@ async fn overview(State(state): State<Arc<AppState>>) -> Json<serde_json::Value>
     }))
 }
 
+async fn client_costs(
+    State(state): State<Arc<AppState>>,
+    axum::extract::Query(q): axum::extract::Query<std::collections::HashMap<String, String>>,
+) -> Json<serde_json::Value> {
+    let month = q
+        .get("month")
+        .cloned()
+        .unwrap_or_else(|| chrono::Utc::now().format("%Y-%m").to_string());
+    let db = lock(&state).unwrap();
+    let report = crate::costs::month_window(&month)
+        .and_then(|(from, to)| crate::costs::cost_per_client(&db, &state.cfg, &from, &to));
+    Json(match report {
+        Ok(r) => serde_json::json!({ "month": month, "report": r }),
+        Err(e) => serde_json::json!({ "month": month, "error": e.to_string() }),
+    })
+}
+
 async fn projects(State(state): State<Arc<AppState>>) -> Json<serde_json::Value> {
     let db = lock(&state).unwrap();
     let list = db.list_projects().unwrap_or_default();
@@ -134,15 +154,15 @@ async fn invoices(State(state): State<Arc<AppState>>) -> Json<serde_json::Value>
 }
 
 pub async fn serve(
-    db_path: std::path::PathBuf,
+    ledger: Ledger,
+    cfg: Config,
     catalogue_version: String,
     port: u16,
 ) -> anyhow::Result<()> {
-    use devmeter_db::Ledger;
-    let ledger = Ledger::open(&db_path)?;
     let state = AppState {
         db: Arc::new(Mutex::new(ledger)),
         catalogue_version,
+        cfg,
     };
     let app = router(state);
     let addr = format!("127.0.0.1:{port}");

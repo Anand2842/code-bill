@@ -1,4 +1,4 @@
--- DevMeter ledger schema v1 (PRD section 7, extended).
+-- DevMeter ledger schema v2 (PRD section 7, extended).
 CREATE TABLE IF NOT EXISTS clients (
     id TEXT PRIMARY KEY,
     name TEXT NOT NULL UNIQUE,
@@ -66,6 +66,7 @@ CREATE TABLE IF NOT EXISTS usage_events (
     reasoning_tokens INTEGER,
     actual_cost_minor INTEGER,
     api_equivalent_usd_minor INTEGER,
+    api_equivalent_usd_exact INTEGER, -- millionths of a cent; NULL = pre-v2 row
     currency TEXT NOT NULL DEFAULT 'USD',
     pricing_version_id TEXT REFERENCES pricing_versions(id),
     confidence TEXT NOT NULL,
@@ -168,6 +169,15 @@ CREATE TABLE IF NOT EXISTS invoices (
     snapshot_json TEXT,
     created_at TEXT NOT NULL,
     finalized_at TEXT
+);
+
+-- What each invoice charged of each subscription (subscription currency).
+CREATE TABLE IF NOT EXISTS invoice_subscription_charges (
+    invoice_id TEXT NOT NULL REFERENCES invoices(id) ON DELETE CASCADE,
+    subscription_id TEXT NOT NULL REFERENCES subscriptions(id),
+    amount_minor INTEGER NOT NULL,
+    allocation_minor INTEGER NOT NULL, -- the project's full share at that time
+    PRIMARY KEY(invoice_id, subscription_id)
 );
 
 CREATE TABLE IF NOT EXISTS invoice_items (

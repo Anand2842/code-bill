@@ -2,7 +2,7 @@
 //! derived export. Money is integer minor units. Invoices, once finalized,
 //! are immutable (enforced here and by CLI guards).
 
-use devmeter_core::{TokenUsage, UsageEvent};
+use devmeter_core::{TokenUsage, UsageEvent, exact_to_minor};
 use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -39,6 +39,67 @@ pub fn new_id() -> String {
 }
 
 const SCHEMA: &str = include_str!("schema.sql");
+
+/// SQL for one event's exact cost; rows written before v2 only have cents.
+const EXACT_COST: &str = "COALESCE(api_equivalent_usd_exact, api_equivalent_usd_minor * 1000000)";
+
+/// Provider id for the name a user gave a subscription, so "Claude" matches
+/// the usage recorded for "anthropic".
+pub fn subscription_provider(name: &str) -> String {
+    let n = name.trim().to_lowercase();
+    match n.as_str() {
+        "claude" | "claude code" | "claude max" | "claude pro" => "anthropic".into(),
+        "chatgpt" | "codex" | "codex cli" | "chatgpt plus" | "chatgpt pro" => "openai".into(),
+        "gemini" => "google".into(),
+        "grok" => "xai".into(),
+        _ => n,
+    }
+}
+
+/// Bring an existing ledger to schema v2. No stored amount is changed,
+/// so finalized invoices stay reproducible.
+fn migrate(conn: &Connection) -> Result<()> {
+    let version = |c: &Connection| c.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0));
+    if version(conn)? >= 2 {
+        return Ok(());
+    }
+    let tx = rusqlite::Transaction::new_unchecked(conn, rusqlite::TransactionBehavior::Immediate)?;
+    if version(&tx)? < 2 {
+        let has_column: bool = tx.query_row(
+            "SELECT COUNT(*) FROM pragma_table_info('usage_events') WHERE name='api_equivalent_usd_exact'",
+            [],
+            |r| r.get(0),
+        )?;
+        if !has_column {
+            tx.execute_batch(
+                "ALTER TABLE usage_events ADD COLUMN api_equivalent_usd_exact INTEGER",
+            )?;
+        }
+        let named: Vec<(String, String)> = tx
+            .prepare("SELECT id, provider FROM subscriptions")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<_>>()?;
+        for (id, provider) in named {
+            tx.execute(
+                "UPDATE subscriptions SET provider=?2 WHERE id=?1",
+                params![id, subscription_provider(&provider)],
+            )?;
+        }
+        // v1 charged a project's full allocation on every overlapping invoice.
+        tx.execute_batch(
+            "INSERT OR IGNORE INTO invoice_subscription_charges(invoice_id,subscription_id,amount_minor,allocation_minor) \
+             SELECT i.id, s.id, a.amount_minor, a.amount_minor \
+             FROM invoices i \
+             JOIN subscription_allocations a ON a.project_id = i.project_id \
+             JOIN subscriptions s ON s.id = a.subscription_id \
+             WHERE i.finalized_at IS NOT NULL AND i.subscription_allocation_minor <> 0 \
+               AND s.period_start <= i.period_end AND s.period_end >= i.period_start;\
+             PRAGMA user_version=2;",
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
+}
 
 pub struct Ledger {
     pub conn: Connection,
@@ -102,6 +163,36 @@ pub struct InvoiceRow {
     pub finalized_at: Option<String>,
 }
 
+/// One invoice's charge against one subscription (subscription currency).
+#[derive(Debug, Clone, PartialEq)]
+pub struct SubscriptionCharge {
+    pub subscription_id: String,
+    pub amount_minor: i64,
+    pub allocation_minor: i64,
+}
+
+/// An uninvoiced pre-v2 event whose cost was stored in whole cents.
+pub struct LegacyCostRow {
+    pub id: String,
+    pub provider: String,
+    pub model: String,
+    pub usage: TokenUsage,
+    pub usd_minor: i64,
+}
+
+/// Which usage a cost query covers. `None` means "any".
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CostFilter<'a> {
+    pub project_id: Option<&'a str>,
+    /// Only usage of this provider id.
+    pub provider: Option<&'a str>,
+    pub from: &'a str,
+    pub to: &'a str,
+    pub unbilled_only: bool,
+    /// Leave out usage already paid for by a recorded subscription.
+    pub uncovered_only: bool,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct UsageSummary {
     pub events: i64,
@@ -128,10 +219,7 @@ impl Ledger {
              PRAGMA synchronous=NORMAL;",
         )?;
         conn.execute_batch(SCHEMA)?;
-        let v: i64 = conn.query_row("PRAGMA user_version", [], |r| r.get(0))?;
-        if v < 1 {
-            conn.execute_batch("PRAGMA user_version=1;")?;
-        }
+        migrate(&conn)?;
         Ok(Self {
             conn,
             path: path.to_path_buf(),
@@ -377,6 +465,8 @@ impl Ledger {
 
     /// Insert a normalized event.
     ///
+    /// `api_equivalent_usd_exact` is in millionths of a cent.
+    ///
     /// Semantics:
     /// - new (agent, source event id)        -> `Inserted`
     /// - existing, not yet invoiced          -> `Updated` (token/cost fields
@@ -387,10 +477,11 @@ impl Ledger {
     pub fn insert_event(
         &self,
         ev: &UsageEvent,
-        api_equivalent_usd_minor: Option<i64>,
+        api_equivalent_usd_exact: Option<i64>,
         pricing_version_id: Option<&str>,
         model_family: Option<&str>,
     ) -> Result<InsertOutcome> {
+        let api_equivalent_usd_minor = api_equivalent_usd_exact.map(exact_to_minor);
         let agent_id = self.ensure_agent(&ev.source.agent)?;
         let model_id = self.ensure_model(&ev.model.provider, &ev.model.model_id, model_family)?;
         // Ensure the referenced pricing_versions row exists (FK integrity).
@@ -419,7 +510,7 @@ impl Ledger {
                 "UPDATE usage_events SET project_id=?3, client_id=?4, model_id=?5, \
                  input_tokens=?6, output_tokens=?7, cache_read_tokens=?8, cache_write_tokens=?9, \
                  reasoning_tokens=?10, api_equivalent_usd_minor=?11, pricing_version_id=?12, \
-                 confidence=?13 WHERE agent_id=?1 AND source_event_id=?2",
+                 confidence=?13, api_equivalent_usd_exact=?14 WHERE agent_id=?1 AND source_event_id=?2",
                 params![
                     agent_id,
                     ev.source_event_id(),
@@ -434,6 +525,7 @@ impl Ledger {
                     api_equivalent_usd_minor,
                     pricing_version_id,
                     ev.accounting.confidence,
+                    api_equivalent_usd_exact,
                 ],
             )?;
             return Ok(InsertOutcome::Updated);
@@ -444,8 +536,8 @@ impl Ledger {
                 session_id, message_id, source_file,
                 input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, reasoning_tokens,
                 api_equivalent_usd_minor, currency, pricing_version_id, confidence,
-                occurred_at, created_at)
-             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20)",
+                occurred_at, created_at, api_equivalent_usd_exact)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14,?15,?16,?17,?18,?19,?20,?21)",
             params![
                 new_id(),
                 ev.source_event_id(),
@@ -467,6 +559,7 @@ impl Ledger {
                 ev.accounting.confidence,
                 ev.timestamps.occurred_at,
                 ev.timestamps.collected_at,
+                api_equivalent_usd_exact,
             ],
         )?;
         let _ = n;
@@ -510,10 +603,10 @@ impl Ledger {
         to: Option<&str>,
         unbilled_only: bool,
     ) -> Result<UsageSummary> {
-        let mut sql = String::from(
+        let mut sql = format!(
             "SELECT COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), \
              COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0), \
-             COALESCE(SUM(reasoning_tokens),0), COALESCE(SUM(api_equivalent_usd_minor),0), \
+             COALESCE(SUM(reasoning_tokens),0), COALESCE(SUM({EXACT_COST}),0), \
              COALESCE(SUM(CASE WHEN confidence='unpriced' THEN 1 ELSE 0 END),0), \
              COALESCE(SUM(CASE WHEN confidence='incomplete' THEN 1 ELSE 0 END),0) \
              FROM usage_events WHERE 1=1",
@@ -548,7 +641,7 @@ impl Ledger {
                 cache_read_tokens: r.get(3)?,
                 cache_write_tokens: r.get(4)?,
                 reasoning_tokens: r.get(5)?,
-                api_equivalent_usd_minor: r.get(6)?,
+                api_equivalent_usd_minor: exact_to_minor(r.get(6)?),
                 unpriced_events: r.get(7)?,
                 incomplete_events: r.get(8)?,
             })
@@ -574,7 +667,7 @@ impl Ledger {
             _ => return Err(DbError::Invalid(format!("bad breakdown column {column}"))),
         };
         let mut sql = format!(
-            "SELECT {col}, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM(api_equivalent_usd_minor),0) FROM usage_events"
+            "SELECT {col}, COUNT(*), COALESCE(SUM(input_tokens),0), COALESCE(SUM(output_tokens),0), COALESCE(SUM({EXACT_COST}),0) FROM usage_events"
         );
         let mut binds: Vec<Box<dyn rusqlite::ToSql>> = Vec::new();
         if let Some(p) = project_id {
@@ -592,10 +685,89 @@ impl Ledger {
                 r.get(1)?,
                 r.get(2)?,
                 r.get(3)?,
-                r.get(4)?,
+                exact_to_minor(r.get(4)?),
             ));
         }
         Ok(out)
+    }
+
+    /// Total API-equivalent cost of the matching usage, exact (millionths of
+    /// a cent), so shares can be computed without rounding first.
+    pub fn exact_cost(&self, f: &CostFilter) -> Result<i64> {
+        let mut sql = format!(
+            "SELECT COALESCE(SUM({EXACT_COST}),0) FROM usage_events e \
+             WHERE occurred_at>=?1 AND occurred_at<?2 \
+             AND (?3 IS NULL OR project_id=?3) \
+             AND (?4 IS NULL OR model_id IN (SELECT id FROM models WHERE provider_id=?4))"
+        );
+        if f.unbilled_only {
+            sql.push_str(" AND invoiced_invoice_id IS NULL");
+        }
+        if f.uncovered_only {
+            sql.push_str(
+                " AND NOT EXISTS (SELECT 1 FROM models m JOIN subscriptions s \
+                 ON s.provider=m.provider_id WHERE m.id=e.model_id \
+                 AND e.occurred_at>=s.period_start AND e.occurred_at<date(s.period_end,'+1 day'))",
+            );
+        }
+        Ok(self
+            .conn
+            .query_row(&sql, params![f.from, f.to, f.project_id, f.provider], |r| {
+                r.get(0)
+            })?)
+    }
+
+    /// True once any usage of this provider was ever recorded.
+    pub fn provider_known(&self, provider_id: &str) -> Result<bool> {
+        Ok(self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM providers WHERE id=?1)",
+            params![provider_id],
+            |r| r.get(0),
+        )?)
+    }
+
+    /// Uninvoiced events still carrying a whole-cent cost from before v2.
+    pub fn legacy_cost_rows(&self) -> Result<Vec<LegacyCostRow>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT e.id, m.provider_id, m.model_name, e.input_tokens, e.output_tokens, \
+             e.cache_read_tokens, e.cache_write_tokens, e.reasoning_tokens, e.api_equivalent_usd_minor \
+             FROM usage_events e JOIN models m ON m.id=e.model_id \
+             WHERE e.api_equivalent_usd_exact IS NULL AND e.api_equivalent_usd_minor IS NOT NULL \
+             AND e.invoiced_invoice_id IS NULL",
+        )?;
+        let rows = stmt.query_map([], |r| {
+            let tokens = |i: usize| r.get::<_, Option<i64>>(i).map(|v| v.map(|n| n as u64));
+            Ok(LegacyCostRow {
+                id: r.get(0)?,
+                provider: r.get(1)?,
+                model: r.get(2)?,
+                usage: TokenUsage {
+                    input_tokens: tokens(3)?,
+                    output_tokens: tokens(4)?,
+                    cache_read_tokens: tokens(5)?,
+                    cache_write_tokens: tokens(6)?,
+                    reasoning_tokens: tokens(7)?,
+                    total_tokens: None,
+                },
+                usd_minor: r.get(8)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// Store exact costs for events by row id (skips invoiced events).
+    pub fn set_exact_costs(&self, costs: &[(String, i64)]) -> Result<()> {
+        let tx = self.conn.unchecked_transaction()?;
+        {
+            let mut stmt = tx.prepare(
+                "UPDATE usage_events SET api_equivalent_usd_exact=?2 WHERE id=?1 AND invoiced_invoice_id IS NULL",
+            )?;
+            for (id, exact) in costs {
+                stmt.execute(params![id, exact])?;
+            }
+        }
+        tx.commit()?;
+        Ok(())
     }
 
     pub fn unassigned_count(&self) -> Result<i64> {
@@ -613,10 +785,10 @@ impl Ledger {
         to: &str,
         unbilled_only: bool,
     ) -> Result<Vec<serde_json::Value>> {
-        let mut sql = String::from(
+        let mut sql = format!(
             "SELECT id, source_event_id, agent_id, model_id, session_id, input_tokens, output_tokens, \
              cache_read_tokens, cache_write_tokens, reasoning_tokens, api_equivalent_usd_minor, \
-             confidence, occurred_at FROM usage_events WHERE project_id=?1 AND occurred_at>=?2 AND occurred_at<?3",
+             confidence, occurred_at, {EXACT_COST} FROM usage_events WHERE project_id=?1 AND occurred_at>=?2 AND occurred_at<?3",
         );
         if unbilled_only {
             sql.push_str(" AND invoiced_invoice_id IS NULL");
@@ -638,6 +810,7 @@ impl Ledger {
                 "api_equivalent_usd_minor": r.get::<_, Option<i64>>(10)?,
                 "confidence": r.get::<_, String>(11)?,
                 "occurred_at": r.get::<_, String>(12)?,
+                "api_equivalent_usd": r.get::<_, Option<i64>>(13)?.map(devmeter_core::format_exact_usd),
             }))
         })?;
         let mut out = Vec::new();
@@ -752,6 +925,10 @@ impl Ledger {
             "DELETE FROM subscription_allocations WHERE subscription_id=?1",
             params![subscription_id],
         )?;
+        tx.execute(
+            "UPDATE subscriptions SET allocation_method=?2 WHERE id=?1",
+            params![subscription_id, method],
+        )?;
         for (project_id, amount) in allocations {
             tx.execute(
                 "INSERT INTO subscription_allocations(id,subscription_id,project_id,amount_minor,method,computed_at) VALUES(?1,?2,?3,?4,?5,?6)",
@@ -829,7 +1006,12 @@ impl Ledger {
 
     // ---- invoices -------------------------------------------------------
 
-    pub fn create_invoice(&self, inv: &InvoiceRow, snapshot_json: &str) -> Result<String> {
+    pub fn create_invoice(
+        &self,
+        inv: &InvoiceRow,
+        snapshot_json: &str,
+        charges: &[SubscriptionCharge],
+    ) -> Result<String> {
         let tx = self.conn.unchecked_transaction()?;
         tx.execute(
             "INSERT INTO invoices(id,number,client_id,project_id,period_start,period_end,status,currency,api_equivalent_minor,subscription_allocation_minor,markup_minor,tax_minor,total_minor,snapshot_json,created_at) \
@@ -840,8 +1022,40 @@ impl Ledger {
                 inv.markup_minor, inv.tax_minor, inv.total_minor, snapshot_json, inv.created_at
             ],
         )?;
+        for c in charges {
+            tx.execute(
+                "INSERT INTO invoice_subscription_charges(invoice_id,subscription_id,amount_minor,allocation_minor) VALUES(?1,?2,?3,?4)",
+                params![inv.id, c.subscription_id, c.amount_minor, c.allocation_minor],
+            )?;
+        }
         tx.commit()?;
         Ok(inv.id.clone())
+    }
+
+    pub fn invoice_charges(&self, invoice_id: &str) -> Result<Vec<SubscriptionCharge>> {
+        let mut stmt = self.conn.prepare(
+            "SELECT subscription_id, amount_minor, allocation_minor FROM invoice_subscription_charges WHERE invoice_id=?1",
+        )?;
+        let rows = stmt.query_map(params![invoice_id], |r| {
+            Ok(SubscriptionCharge {
+                subscription_id: r.get(0)?,
+                amount_minor: r.get(1)?,
+                allocation_minor: r.get(2)?,
+            })
+        })?;
+        Ok(rows.collect::<rusqlite::Result<_>>()?)
+    }
+
+    /// How much of a subscription finalized invoices already charged to a
+    /// project (subscription currency).
+    pub fn subscription_charged(&self, subscription_id: &str, project_id: &str) -> Result<i64> {
+        Ok(self.conn.query_row(
+            "SELECT COALESCE(SUM(c.amount_minor),0) FROM invoice_subscription_charges c \
+             JOIN invoices i ON i.id=c.invoice_id \
+             WHERE c.subscription_id=?1 AND i.project_id=?2 AND i.finalized_at IS NOT NULL",
+            params![subscription_id, project_id],
+            |r| r.get(0),
+        )?)
     }
 
     pub fn get_invoice(&self, id_or_number: &str) -> Result<Option<InvoiceRow>> {
@@ -1020,7 +1234,9 @@ pub fn normalize_path(p: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use devmeter_core::{AccountingData, Attribution, EventSource, EventTimestamps, ModelIdentity};
+    use devmeter_core::{
+        AccountingData, Attribution, EXACT_PER_MINOR, EventSource, EventTimestamps, ModelIdentity,
+    };
 
     fn sample_event(msg: &str) -> UsageEvent {
         UsageEvent {
@@ -1070,11 +1286,13 @@ mod tests {
         let db = Ledger::open_in_memory().unwrap();
         let ev = sample_event("msg-1");
         assert_eq!(
-            db.insert_event(&ev, Some(10), None, None).unwrap(),
+            db.insert_event(&ev, Some(10 * EXACT_PER_MINOR), None, None)
+                .unwrap(),
             InsertOutcome::Inserted
         );
         assert_eq!(
-            db.insert_event(&ev, Some(10), None, None).unwrap(),
+            db.insert_event(&ev, Some(10 * EXACT_PER_MINOR), None, None)
+                .unwrap(),
             InsertOutcome::Updated
         );
         let s = db.summary(None, None, None, None, false).unwrap();
@@ -1122,6 +1340,7 @@ mod tests {
                 finalized_at: None,
             },
             "{}",
+            &[],
         )
         .unwrap();
         db.finalize_invoice(&id).unwrap();
@@ -1135,7 +1354,8 @@ mod tests {
         let db = Ledger::open_in_memory().unwrap();
         let mut ev = sample_event("msg-inv");
         assert_eq!(
-            db.insert_event(&ev, Some(10), None, None).unwrap(),
+            db.insert_event(&ev, Some(10 * EXACT_PER_MINOR), None, None)
+                .unwrap(),
             InsertOutcome::Inserted
         );
         // Simulate invoicing this event.
@@ -1163,6 +1383,7 @@ mod tests {
                 finalized_at: None,
             },
             "{}",
+            &[],
         )
         .unwrap();
         db.finalize_invoice(&id).unwrap();
@@ -1177,7 +1398,8 @@ mod tests {
         let mut evil = sample_event("msg-inv");
         evil.usage.input_tokens = Some(999_999);
         assert_eq!(
-            db.insert_event(&evil, Some(99999), None, None).unwrap(),
+            db.insert_event(&evil, Some(99999 * EXACT_PER_MINOR), None, None)
+                .unwrap(),
             InsertOutcome::Duplicate
         );
         let s = db.summary(None, None, None, None, false).unwrap();
@@ -1208,9 +1430,15 @@ mod tests {
             .unwrap();
         let mut ev = sample_event("msg-bd");
         ev.attribution.project_id = Some(proj.id.clone());
-        db.insert_event(&ev, Some(10), None, None).unwrap();
-        db.insert_event(&sample_event("msg-bd2"), Some(5), None, None)
+        db.insert_event(&ev, Some(10 * EXACT_PER_MINOR), None, None)
             .unwrap();
+        db.insert_event(
+            &sample_event("msg-bd2"),
+            Some(5 * EXACT_PER_MINOR),
+            None,
+            None,
+        )
+        .unwrap();
         let rows = db.breakdown_by("project", None).unwrap();
         let names: Vec<&str> = rows.iter().map(|r| r.0.as_str()).collect();
         assert!(
@@ -1222,6 +1450,14 @@ mod tests {
             !rows.iter().any(|r| r.0.len() == 36 && r.0.contains('-')),
             "uuid leaked: {names:?}"
         );
+    }
+
+    #[test]
+    fn subscription_provider_names() {
+        assert_eq!(subscription_provider(" Claude "), "anthropic");
+        assert_eq!(subscription_provider("ChatGPT"), "openai");
+        assert_eq!(subscription_provider("Anthropic"), "anthropic");
+        assert_eq!(subscription_provider("Cursor"), "cursor");
     }
 
     #[test]

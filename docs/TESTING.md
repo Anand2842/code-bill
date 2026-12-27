@@ -1,22 +1,25 @@
 # Testing
 
 ```bash
-cargo test --workspace     # 40 tests
+cargo test --workspace
 cargo fmt --all --check
 ```
 
 ## Coverage by crate
 
-- **core (22)**: money formatting/rounding/FX; Anthropic cache pricing;
+- **core**: money formatting/rounding/FX; Anthropic cache pricing;
   OpenAI cached-split; incomplete/free outcomes; catalogue resolution
   (exact/family/unpriced/free); allocation reconciliation (largest
   remainder); hybrid billing (markup/tax/min/discount).
-- **db (4)**: dedup + summary, longest-prefix attribution, invoice
+- **db**: dedup + summary, longest-prefix attribution, invoice
   immutability, cursor roundtrip.
-- **collectors (7)**: Claude parsing (multi-model, sidechain), Codex
+- **collectors**: Claude parsing (multi-model, sidechain), Codex
   per-response + cumulative deltas + reset, generic ingest validation,
   OpenCode message parsing + read-only fixture DB roundtrip.
-- **cli (3)**: config roundtrip, catalogue pricing integration, FX conversion.
+- **cli**: config roundtrip, catalogue pricing integration, FX conversion;
+  exact cost of small events; v1 ledger upgrade; subscriptions charged once
+  across invoices; covered usage not charged twice; client costs sum to what
+  was paid; stale drafts refused.
 
 ## Fixtures
 

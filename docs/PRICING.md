@@ -7,11 +7,15 @@
 2. **Actual subscription expenditure** — what you recorded paying
    (`subscription add`). Never inferred from tokens.
 
-## Formula (integer math, per category, round-half-up)
+## Formula (exact integers, only totals are rounded)
 
 ```
-cost = Σ_category round(tokens_category × price_category_per_million / 1e6)
+cost = Σ_category tokens_category × price_category_per_million   (millionths of a cent)
 ```
+
+Costs are stored exactly per event and rounded half up only when a total is
+shown or invoiced. DevMeter 1.0.x rounded every category of every event to
+whole cents, which could turn thousands of small events into $0.00.
 
 Provider conventions handled explicitly:
 
@@ -51,7 +55,8 @@ Notable corrections in 1.1.0 vs 1.0.0:
   ($1.25/$2.50) — family rules price those ids at successor rates.
 - DeepSeek: current `deepseek-flash` / `deepseek-v4-pro` at **off-peak**
   rates (peak hours = 2×; DevMeter has no time-of-day tiering — see
-  Limitations). Cache-hit prices below $0.005/M round to 0–2¢.
+  Limitations). Cache-hit prices below $0.005/M are rounded to whole cents
+  per 1M tokens (0–2¢).
 - Gemini 2.5 Pro uses the ≤200k-token tier ($1.25/$10); >200k tier is
   $2.50/$15 and currently not modelled. Gemini 3.8 Flash uses the promo
   price through 2026-12-31 ($0.75/$3.75), not the Jan-2027 $1.50/$7.50.

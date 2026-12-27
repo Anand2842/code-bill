@@ -3,15 +3,22 @@
 [![CI](https://github.com/Anand2842/code-bill/actions/workflows/ci.yml/badge.svg)](https://github.com/Anand2842/code-bill/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-**One installation. Every supported coding agent. One unified usage ledger. Transparent client billing.**
+**See what AI coding really costs you per client.**
 
-DevMeter is an open-source, local-first AI coding usage tracker and client
-billing system. It reads the local transcripts and databases that coding
-agents (Claude Code, Codex CLI, OpenCode) already write on your machine,
-normalizes every event into one ledger, prices it against a maintained
-catalogue of published API rates, records what you actually paid for
-subscriptions, allocates those costs across client projects, and generates
-transparent invoices.
+DevMeter is an open-source, local-first tool for freelancers and agencies
+who use AI coding agents on client work. It reads the transcripts that
+Claude Code, Codex CLI and OpenCode already write on your machine, works
+out which client each session was for, and splits what you actually paid
+(subscriptions and API usage) across those clients. When you want to pass
+the cost on, it generates the invoice.
+
+```
+$ devmeter costs --month 2026-11
+client                    subscriptions      API usage     TOTAL COST  at API prices
+Acme                             146.37           0.00         146.37          64.52
+Globex                            53.63          12.40          66.03          36.04
+total                            200.00          12.40         212.40         100.56
+```
 
 **DevMeter never spends AI credits to calculate AI costs.** There is no LLM
 SDK anywhere in the dependency tree, no AI API calls, no telemetry, and no
@@ -38,32 +45,19 @@ integer arithmetic in a native Rust binary.
 
 ## Why
 
-If you bill clients for work done with AI coding agents, you face questions
-no tool answers today:
+If you use AI coding agents on client work, you face questions a token
+counter does not answer:
 
-- How many tokens were used on *this* client project?
-- Which model and which agent was responsible?
-- What would that usage have cost at published API rates?
-- What did I actually pay for subscriptions, and how do I split that fairly?
-- Which usage has already been invoiced?
+- What did AI cost me on *this* client last month?
+- Which clients use up most of my Claude Max or ChatGPT plan?
+- How do I split one subscription fairly between them?
+- If I pass the cost on, what have I already invoiced?
 
 DevMeter answers all of them from your own machine's records.
 
 ## Download & install
 
-### Option A — one command (npm bootstrap)
-
-```bash
-npx devmeter init
-```
-
-The npm package is a tiny installer: it detects your OS/architecture,
-downloads the matching release binary, verifies its SHA-256 checksum
-against the release `SHA256SUMS`, installs it to `~/.devmeter/bin`, and
-runs the command you asked for. Everything after that is the native
-binary — Node is never involved in accounting.
-
-### Option B — direct binary download
+### Option A — direct binary download
 
 From [GitHub Releases](https://github.com/Anand2842/code-bill/releases),
 download the asset for your platform and verify it:
@@ -81,7 +75,7 @@ sha256sum -c SHA256SUMS   # verify, then put the binary on your PATH
 devmeter init
 ```
 
-### Option C — build from source
+### Option B — build from source
 
 Requires a Rust toolchain supporting edition 2024:
 
@@ -106,15 +100,23 @@ devmeter init --client "Acme Ltd"
 #    codex        detected=yes  ...  +N events
 #    opencode     detected=yes  ...  +N events
 
-# 3. Check what you've used:
+# 3. Record what you pay for (use the provider that serves the plan):
+devmeter subscription add --provider anthropic --plan "Claude Max" \
+  --amount 200.00 --currency USD --payment-date 2026-12-01 \
+  --period-start 2026-12-01 --period-end 2026-12-31
+
+# 4. See what each client cost you this month:
+devmeter costs
+
+# 5. Check raw usage:
 devmeter status
 devmeter usage --today
 devmeter usage --month --project my-app
 
-# 4. Look at the dashboard:
+# 6. Look at the dashboard:
 devmeter dashboard        # http://127.0.0.1:4317
 
-# 5. Keep it running in the background (optional):
+# 7. Keep it running in the background (optional):
 devmeter setup            # installs a LaunchAgent / systemd user service / scheduled task
 ```
 
@@ -130,7 +132,7 @@ devmeter subscription add --provider anthropic --plan "Claude Max" \
   --amount 200.00 --currency USD --payment-date 2026-12-01 \
   --period-start 2026-12-01 --period-end 2026-12-31
 
-# Split it across projects, usage-weighted (reconciles to the cent):
+# See how it splits across projects by usage (sums to the cent):
 devmeter subscription allocate
 
 # Preview a client invoice (writes nothing):
@@ -149,9 +151,15 @@ devmeter export --project client-a     # .devmeter/usage.jsonl, summary.json, ex
 Invoice math is transparent and reproducible:
 
 ```
-base     = API-equivalent cost + subscription allocation
+base     = subscription share of this period's usage
+         + API price of usage no subscription covers
 total    = base + markup (default 20%) ± adjustments − discounts, then tax
 ```
+
+Usage is charged once: through your subscription share or at API prices,
+never both, and all invoices together never charge more than a project's
+share of a payment. To bill all usage at API prices instead of your cost,
+pass `--basis api`.
 
 Every invoice stores a JSON snapshot (token totals, by-agent/by-model
 breakdowns, FX rate, catalogue version) so any figure can be re-derived.
@@ -181,8 +189,8 @@ OpenCode    (SQLite)─┘                                                      
 - **Pricing** is integer minor-unit math against a signed, checksummed
   catalogue (`docs/PRICING.md`). Unknown models are `unpriced`, dated
   model snapshots resolve by family and are marked as such.
-- **Billing** is hybrid: API-equivalent + allocated subscriptions, then
-  markup, fixed fees, discounts, caps/floors and tax (`docs/BILLING.md`).
+- **Billing** charges your real cost: the subscription share for covered
+  usage and API prices for the rest, then markup, fixed fees, discounts, caps/floors and tax (`docs/BILLING.md`).
   Finalized invoices are immutable; corrections use new
   invoices/adjustments.
 
@@ -202,6 +210,7 @@ gitignored exports.
 | `collect [--agent …]` | One incremental collection pass |
 | `watch [--interval N]` | Continuous collection (file watcher + poll) |
 | `reconcile --all` | Full re-scan; reports inserted/duplicates/malformed |
+| `costs [--month YYYY-MM\|--from/--to]` | What AI cost you per client |
 | `usage [--today\|--month\|--from/--to] [--project/--client]` | Token and cost totals |
 | `breakdown --by agent\|model\|project\|provider` | Grouped usage |
 | `projects list\|add` | Project registry |
@@ -253,7 +262,7 @@ configurable in `~/.devmeter/config.toml` (`model_overrides`,
 ## Dashboard
 
 `devmeter dashboard` serves a dependency-free local UI at
-`http://127.0.0.1:4317`: totals (input/output/cache tokens), API-equivalent
+`http://127.0.0.1:4317`: cost per client by month, totals (input/output/cache tokens), API-equivalent
 and unbilled amounts, usage by agent and by model, projects, the recent
 usage ledger, subscriptions and invoices — always from the real ledger,
 works fully offline, no build step.
@@ -301,7 +310,7 @@ simpler embedded operation).
 ## Development
 
 ```bash
-cargo test --workspace        # 37 tests: pricing, allocation, collectors, ledger, billing
+cargo test --workspace        # pricing, allocation, collectors, ledger, billing
 cargo fmt --all --check
 cargo build --release
 ```
@@ -312,6 +321,12 @@ See `docs/CONTRIBUTING.md`.
 
 ## Limitations
 
+- A subscription is assumed to cover **all** usage of its provider during
+  its period. If you use an API key next to a plan from the same provider,
+  that usage is counted as covered. Extra usage bought on top of a plan can
+  be recorded as another subscription payment.
+- Cache writes are priced at the 5-minute rate; 1-hour cache writes cost
+  more and are undercounted at API prices.
 - Prices are published list prices (standard tier, USD). Tiered/long-context
   and time-of-day (DeepSeek peak) pricing variants are approximated with
   base-tier rates and documented in `docs/PRICING.md`.

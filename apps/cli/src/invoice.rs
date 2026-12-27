@@ -1,11 +1,23 @@
 //! Invoice computation, PDF and CSV rendering.
 
+use crate::costs::{share_in_window, split_subscription};
 use devmeter_core::billing::{BillingRule, InvoiceMath, compute_invoice};
-use devmeter_core::{convert_minor, format_minor};
-use devmeter_db::{InvoiceRow, Ledger};
+use devmeter_core::{convert_minor, exact_to_minor, format_minor};
+use devmeter_db::{CostFilter, InvoiceRow, Ledger, SubscriptionCharge};
 use std::path::Path;
 
+/// What an invoice charges for usage before markup.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum Basis {
+    /// Real cost: subscription share for covered usage, API price for the rest.
+    Cost,
+    /// API price for all usage; subscriptions are not charged.
+    Api,
+}
+
 pub struct InvoicePreview {
+    pub basis: Basis,
+    pub charges: Vec<SubscriptionCharge>,
     pub math: InvoiceMath,
     pub currency: String,
     pub fx_num: i64,
@@ -82,6 +94,7 @@ pub fn preview(
     to: &str,
     override_markup_bp: Option<i64>,
     override_tax_bp: Option<i64>,
+    basis: Basis,
 ) -> anyhow::Result<InvoicePreview> {
     let summary = ledger.summary(Some(project_id), None, Some(from), Some(to), true)?;
     let mut rule = resolve_rule(ledger, project_id, client_id);
@@ -91,22 +104,48 @@ pub fn preview(
     if let Some(t) = override_tax_bp {
         rule.tax_basis_points = t;
     }
-    // Subscription allocations for this project (converted to invoice ccy).
+    // Subscription shares of this period's unbilled usage, capped so that all
+    // invoices together never charge more than the project's full share.
     let mut alloc_minor: i64 = 0;
-    for sub in ledger.list_subscriptions()? {
-        if sub.period_end.as_str() < from || sub.period_start.as_str() >= to {
-            continue;
-        }
-        for (pid, amt) in ledger.allocations_for(&sub.id)? {
-            if pid == project_id {
-                alloc_minor += convert_between(cfg, amt, &sub.currency, currency);
+    let mut charges = Vec::new();
+    if basis == Basis::Cost {
+        for sub in ledger.list_subscriptions()? {
+            let shares = split_subscription(ledger, &sub)?;
+            let Some(share) = shares
+                .iter()
+                .find(|s| s.project_id.as_deref() == Some(project_id))
+            else {
+                continue;
+            };
+            let left = share.allocation_minor - ledger.subscription_charged(&sub.id, project_id)?;
+            let amount_minor = share_in_window(ledger, &sub, share, from, to, true)?
+                .min(left)
+                .max(0);
+            if amount_minor == 0 {
+                continue;
             }
+            alloc_minor += convert_between(cfg, amount_minor, &sub.currency, currency);
+            charges.push(SubscriptionCharge {
+                subscription_id: sub.id,
+                amount_minor,
+                allocation_minor: share.allocation_minor,
+            });
         }
     }
-    let api_target = to_currency(cfg, summary.api_equivalent_usd_minor, currency);
+    let api_exact = ledger.exact_cost(&CostFilter {
+        project_id: Some(project_id),
+        from,
+        to,
+        unbilled_only: true,
+        uncovered_only: basis == Basis::Cost,
+        ..Default::default()
+    })?;
+    let api_target = to_currency(cfg, exact_to_minor(api_exact), currency);
     let (fx_num, fx_den) = cfg.fx("USD", currency).unwrap_or((1, 1));
     let math = compute_invoice(api_target, alloc_minor, &rule, 0);
     Ok(InvoicePreview {
+        basis,
+        charges,
         math,
         currency: currency.to_string(),
         fx_num,
@@ -151,6 +190,44 @@ pub fn to_invoice_row(
     })
 }
 
+/// Finalize a draft and mark its usage as billed. Refuses drafts whose usage
+/// or subscription share changed since they were generated, because that would
+/// bill something twice or not at all. Returns the number of events marked.
+pub fn finalize(ledger: &Ledger, inv: &InvoiceRow) -> anyhow::Result<usize> {
+    let project_id = inv.project_id.clone().unwrap_or_default();
+    let from = format!("{}T00:00:00Z", inv.period_start);
+    let to = crate::next_day(&inv.period_end);
+    if inv.finalized_at.is_none() {
+        let snap: serde_json::Value =
+            serde_json::from_str(&ledger.invoice_snapshot(&inv.id)?.unwrap_or_default())?;
+        let again = "generate a new draft for this period and finalize that one";
+        if snap.get("basis").is_none() {
+            anyhow::bail!(
+                "draft {} was made by an older DevMeter that could overcharge; {again}",
+                inv.number
+            );
+        }
+        let now = ledger.summary(Some(&project_id), None, Some(&from), Some(&to), true)?;
+        if snap["events"].as_i64() != Some(now.events) {
+            anyhow::bail!(
+                "usage changed since draft {} was generated; {again}",
+                inv.number
+            );
+        }
+        for c in ledger.invoice_charges(&inv.id)? {
+            let charged = ledger.subscription_charged(&c.subscription_id, &project_id)?;
+            if charged + c.amount_minor > c.allocation_minor {
+                anyhow::bail!(
+                    "another invoice already charged part of the subscription in draft {}; {again}",
+                    inv.number
+                );
+            }
+        }
+    }
+    ledger.finalize_invoice(&inv.id)?;
+    Ok(ledger.mark_events_invoiced(&inv.id, &project_id, &from, &to)?)
+}
+
 pub fn snapshot_json(
     p: &InvoicePreview,
     project_name: &str,
@@ -158,6 +235,7 @@ pub fn snapshot_json(
     catalogue_version: &str,
 ) -> String {
     serde_json::json!({
+        "basis": match p.basis { Basis::Cost => "cost", Basis::Api => "api" },
         "project": project_name,
         "client": client_name,
         "currency": p.currency,
@@ -207,6 +285,7 @@ pub fn write_csv(
         "reasoning_tokens",
         "api_equivalent_usd_minor",
         "confidence",
+        "api_equivalent_usd",
     ])?;
     for e in &events {
         let g = |k: &str| {
@@ -232,6 +311,7 @@ pub fn write_csv(
             g("reasoning_tokens"),
             g("api_equivalent_usd_minor"),
             g("confidence"),
+            e["api_equivalent_usd"].as_str().unwrap_or("").to_string(),
         ])?;
     }
     wtr.flush()?;
@@ -315,7 +395,7 @@ pub fn write_pdf(
         &mut lines,
         &mut y,
         &format!(
-            "API-equivalent AI usage        {} {:>12}",
+            "AI usage at API prices         {} {:>12}",
             cur,
             money(inv.api_equivalent_minor)
         ),
@@ -371,14 +451,14 @@ pub fn write_pdf(
     push_line(
         &mut lines,
         &mut y,
-        "Notes: API-equivalent amounts are valued at published provider API rates",
+        "Notes: AI usage is valued at published provider API prices for the",
         9.0,
         false,
     );
     push_line(
         &mut lines,
         &mut y,
-        "for the recorded token usage. Subscription allocation is the project's",
+        "recorded tokens. Subscription allocation is this usage's",
         9.0,
         false,
     );

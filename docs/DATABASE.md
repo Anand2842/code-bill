@@ -9,7 +9,7 @@ tracks migrations.
 `clients`, `projects`, `providers`, `agents`, `models`,
 `pricing_versions`, `usage_events`, `collector_sources`,
 `collector_cursors`, `sessions`, `subscriptions`, `subscription_payments`,
-`subscription_allocations`, `billing_rules`, `invoices`, `invoice_items`,
+`subscription_allocations`, `invoice_subscription_charges`, `billing_rules`, `invoices`, `invoice_items`,
 `invoice_payments`, `invoice_adjustments`, `audit_events`,
 `project_exports`, `sync_jobs`, `meta`.
 
@@ -21,17 +21,25 @@ tracks migrations.
   never mutated (`InsertOutcome::Duplicate`), keeping finalized invoices
   reproducible.
 - Token columns are nullable: `NULL` = not reported by source (never 0-faked).
-- `api_equivalent_usd_minor` is integer USD minor units priced at insert
-  time with the catalogue version recorded in `pricing_version_id`.
+- `api_equivalent_usd_exact` is the event cost in millionths of a cent, used
+  for all totals; `api_equivalent_usd_minor` is the same rounded to cents.
+  Priced at insert time with the catalogue version recorded in `pricing_version_id`.
   Historical events are **never repriced** by catalogue updates.
 - `invoiced_invoice_id` marks billed events; only set at finalization.
 - Finalized invoices are immutable (enforced in the DB layer + CLI).
 - Indexes on (project, occurred_at), (client, occurred_at), (model,
   occurred_at), session, and unpaid events.
 
+## Upgrading a v1 ledger
+
+Opening a v1 ledger upgrades it to v2 in place. Uninvoiced events get exact
+costs from their stored tokens, but only if today's price reproduces the
+stored cents; otherwise the stored amount is kept. Invoiced events and
+invoices are left as they are.
+
 ## Money
 
-Integer minor units everywhere. Prices are minor units per 1M tokens.
+Integer minor units for amounts, exact integers for event costs. Prices are minor units per 1M tokens.
 FX conversion uses rational rates (num/den), round-half-up.
 
 ## Backup / restore

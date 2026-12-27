@@ -37,7 +37,7 @@ devmeter/
    the ingestion boundary so historical prices never silently change.
 4. **Attribute** via longest-prefix cwd → registered project snapshot.
 5. **Price** with the loaded catalogue (bundled, downloaded-verified, local
-   overrides), integer minor units per category, round-half-up.
+   overrides), exact integers (millionths of a cent), rounded only in totals.
 6. **Insert** with `INSERT OR IGNORE` on `UNIQUE(agent_id, source_event_id)`.
 7. **Outputs**: CLI tables, dashboard JSON API, invoices (PDF/CSV),
    project exports (JSONL/summary with SHA-256 checksum).
