@@ -3,9 +3,9 @@
 
 use crate::config::Config;
 use devmeter_collectors::{CollectionResult, all_collectors};
-use devmeter_core::PriceOutcome;
-use devmeter_core::catalogue::{bundled_catalogue, price_with_catalogue};
-use devmeter_core::pricing::ModelPrice;
+use devmeter_core::catalogue::{bundled_catalogue, price_with_catalogue, resolve_price};
+use devmeter_core::pricing::{ModelPrice, cached_included_in_input, legacy_rounded_minor};
+use devmeter_core::{EXACT_PER_MINOR, PriceOutcome, exact_to_minor};
 use devmeter_db::Ledger;
 use std::collections::HashMap;
 use std::path::PathBuf;
@@ -104,7 +104,35 @@ pub fn load_catalogue(cfg: &Config) -> LoadedCatalogue {
     }
 }
 
-/// Price one event; returns (usd_minor, confidence, pricing_version_id, family).
+/// Upgrade uninvoiced pre-v2 events from whole-cent to exact costs. Not a
+/// repricing: when today's price does not reproduce the stored cents, the
+/// price has changed since and the stored amount is kept.
+pub fn upgrade_legacy_costs(ledger: &Ledger, cat: &LoadedCatalogue) -> anyhow::Result<()> {
+    let rows = ledger.legacy_cost_rows()?;
+    if rows.is_empty() {
+        return Ok(());
+    }
+    let costs: Vec<(String, i64)> = rows
+        .into_iter()
+        .map(|r| {
+            let unchanged =
+                resolve_price(&cat.prices, &r.provider, &r.model).is_some_and(|(p, _)| {
+                    let cached = cached_included_in_input(&r.provider)
+                        || cached_included_in_input(&p.provider);
+                    legacy_rounded_minor(&r.usage, p, cached) == r.usd_minor
+                });
+            let exact = price_with_catalogue(&cat.prices, &r.provider, &r.model, &r.usage)
+                .usd_exact()
+                .filter(|_| unchanged)
+                .unwrap_or(r.usd_minor * EXACT_PER_MINOR);
+            (r.id, exact)
+        })
+        .collect();
+    ledger.set_exact_costs(&costs)?;
+    Ok(())
+}
+
+/// Price one event; returns (exact usd cost, confidence, pricing_version_id, family).
 pub fn price_event(
     cat: &LoadedCatalogue,
     provider: &str,
@@ -112,12 +140,11 @@ pub fn price_event(
     usage: &devmeter_core::TokenUsage,
 ) -> (Option<i64>, String, Option<String>, Option<String>) {
     let out: PriceOutcome = price_with_catalogue(&cat.prices, provider, model_id, usage);
-    let family = devmeter_core::catalogue::resolve_price(&cat.prices, provider, model_id)
-        .and_then(|(p, _)| p.family.clone());
+    let family = resolve_price(&cat.prices, provider, model_id).and_then(|(p, _)| p.family.clone());
     let pv = out
         .pricing_version()
         .map(|v| format!("{}:{}", slug_model(provider, model_id), v));
-    (out.usd_minor(), out.confidence().to_string(), pv, family)
+    (out.usd_exact(), out.confidence().to_string(), pv, family)
 }
 
 fn slug_model(provider: &str, model_id: &str) -> String {
@@ -204,7 +231,7 @@ pub fn collect_all(
                 let (usd, confidence, pv, family) =
                     price_event(cat, &ev.model.provider, &ev.model.model_id, &ev.usage);
                 let mut ev2 = ev.clone();
-                ev2.accounting.api_equivalent_minor = usd;
+                ev2.accounting.api_equivalent_minor = usd.map(exact_to_minor);
                 ev2.accounting.confidence = confidence;
                 ev2.accounting.pricing_version = pv.clone();
                 match ledger.insert_event(&ev2, usd, pv.as_deref(), family.as_deref()) {
@@ -246,9 +273,81 @@ mod tests {
         };
         let (usd, conf, _, _) = price_event(&cat, "anthropic", "claude-sonnet-4-5", &usage);
         assert_eq!(conf, "priced");
-        assert_eq!(usd, Some(300 + 150 + 15));
+        assert_eq!(usd, Some((300 + 150 + 15) * EXACT_PER_MINOR));
         let (usd2, conf2, _, _) = price_event(&cat, "acme", "no-such-model", &usage);
         assert_eq!(conf2, "unpriced");
         assert_eq!(usd2, None);
+    }
+
+    /// 1,000 small messages: 1.0.x priced each at $0.00 instead of $4.82 total.
+    #[test]
+    fn small_events_keep_their_cost() {
+        let cat = load_catalogue(&Config::default());
+        let usage = devmeter_core::TokenUsage {
+            input_tokens: Some(5),
+            output_tokens: Some(150),
+            cache_read_tokens: Some(6000),
+            cache_write_tokens: Some(200),
+            reasoning_tokens: None,
+            total_tokens: None,
+        };
+        let (one, ..) = price_event(&cat, "anthropic", "claude-sonnet-4-5", &usage);
+        assert_eq!(exact_to_minor(one.unwrap() * 1000), 482);
+    }
+
+    #[test]
+    fn upgrades_old_ledger_without_repricing() {
+        let dir = std::env::temp_dir().join(format!("devmeter-test-{}", devmeter_db::new_id()));
+        let path = dir.join("old.db");
+        {
+            // Recreate a v1 ledger: no exact column, no charges table.
+            let db = Ledger::open(&path).unwrap();
+            db.ensure_model("anthropic", "claude-sonnet-4-5", None)
+                .unwrap();
+            db.ensure_agent("claude-code").unwrap();
+            db.conn
+                .execute_batch(
+                    "DROP TABLE invoice_subscription_charges;
+                     ALTER TABLE usage_events DROP COLUMN api_equivalent_usd_exact;
+                     PRAGMA user_version=1;",
+                )
+                .unwrap();
+            let model: String = db
+                .conn
+                .query_row("SELECT id FROM models", [], |r| r.get(0))
+                .unwrap();
+            // small: stored 0c, really 0.482c. repriced: stored 9c, not today's
+            // price. invoiced: frozen.
+            for (id, cents, invoice) in [
+                ("small", 0, "NULL"),
+                ("repriced", 9, "NULL"),
+                ("invoiced", 0, "'inv'"),
+            ] {
+                db.conn
+                    .execute_batch(&format!(
+                        "INSERT INTO usage_events(id,source_event_id,agent_id,model_id,input_tokens,output_tokens,cache_read_tokens,cache_write_tokens,api_equivalent_usd_minor,confidence,invoiced_invoice_id,occurred_at,created_at) \
+                         VALUES('{id}','{id}','claude-code','{model}',5,150,6000,200,{cents},'priced',{invoice},'2026-11-01T00:00:00Z','x')"
+                    ))
+                    .unwrap();
+            }
+        }
+        let cat = load_catalogue(&Config::default());
+        for _ in 0..2 {
+            let db = Ledger::open(&path).unwrap();
+            upgrade_legacy_costs(&db, &cat).unwrap();
+            let exact = |id: &str| -> Option<i64> {
+                db.conn
+                    .query_row(
+                        "SELECT api_equivalent_usd_exact FROM usage_events WHERE id=?1",
+                        [id],
+                        |r| r.get(0),
+                    )
+                    .unwrap()
+            };
+            assert_eq!(exact("small"), Some(481_500));
+            assert_eq!(exact("repriced"), Some(9 * EXACT_PER_MINOR));
+            assert_eq!(exact("invoiced"), None);
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

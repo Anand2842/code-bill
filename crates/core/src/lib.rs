@@ -127,6 +127,24 @@ pub fn div_round_half_up(numerator: i128, denominator: i128) -> i64 {
     v as i64
 }
 
+/// Exact cost unit: millionths of a minor unit (1e-6 cent). Tokens times a
+/// price in minor units per 1M tokens lands on this unit without rounding,
+/// so per-event costs are stored exactly and only totals are rounded.
+pub const EXACT_PER_MINOR: i64 = 1_000_000;
+
+/// Round an exact cost (see [`EXACT_PER_MINOR`]) to minor units, half up.
+pub fn exact_to_minor(exact: i64) -> i64 {
+    div_round_half_up(exact as i128, EXACT_PER_MINOR as i128)
+}
+
+/// Format an exact USD cost as a decimal dollar string ("0.00406500").
+pub fn format_exact_usd(exact: i64) -> String {
+    let scale = EXACT_PER_MINOR as u64 * 100;
+    let abs = exact.unsigned_abs();
+    let sign = if exact < 0 { "-" } else { "" };
+    format!("{sign}{}.{:08}", abs / scale, abs % scale)
+}
+
 /// Convert USD minor units to a target currency minor using a rational rate
 /// (target_major_per_usd = num/den). e.g. USD->INR 83.50 => num=167, den=2.
 pub fn convert_minor(usd_minor: i64, fx_num: i64, fx_den: i64) -> i64 {
@@ -188,6 +206,14 @@ mod tests {
         assert_eq!(div_round_half_up(4, 2), 2);
         assert_eq!(div_round_half_up(3, 2), 2);
         assert_eq!(div_round_half_up(-5, 2), -3);
+    }
+
+    #[test]
+    fn exact_cost_formatting() {
+        assert_eq!(exact_to_minor(499_999), 0);
+        assert_eq!(exact_to_minor(500_000), 1);
+        assert_eq!(format_exact_usd(406_500), "0.00406500");
+        assert_eq!(format_exact_usd(123_456_000_000), "1234.56000000");
     }
 
     #[test]

@@ -3,6 +3,7 @@
 
 mod collect;
 mod config;
+mod costs;
 mod dashboard;
 mod invoice;
 mod service;
@@ -11,8 +12,9 @@ use clap::{Parser, Subcommand};
 use collect::{collect_all, load_catalogue, price_event};
 use config::{Config, global_dir};
 use devmeter_collectors::{all_collectors, generic};
-use devmeter_core::format_minor;
+use devmeter_core::{exact_to_minor, format_minor};
 use devmeter_db::{Ledger, ProjectRow, SubscriptionRow, now_rfc3339};
+use invoice::Basis;
 use sha2::{Digest, Sha256};
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
@@ -77,6 +79,18 @@ enum Cmd {
         /// Poll interval in seconds (file watcher also triggers sooner).
         #[arg(long, default_value = "15")]
         interval: u64,
+    },
+    /// What AI usage cost you per client (default: this month).
+    Costs {
+        /// Month as YYYY-MM.
+        #[arg(long, conflicts_with_all = ["from", "to"])]
+        month: Option<String>,
+        /// First day (YYYY-MM-DD).
+        #[arg(long, requires = "to")]
+        from: Option<String>,
+        /// Last day, inclusive (YYYY-MM-DD).
+        #[arg(long, requires = "from")]
+        to: Option<String>,
     },
     /// Token and cost totals.
     Usage {
@@ -254,8 +268,9 @@ enum SubscriptionCmd {
         /// Subscription id (default: allocate all).
         #[arg(long)]
         subscription: Option<String>,
-        #[arg(long, default_value = "usage_weighted")]
-        method: String,
+        /// usage_weighted or equal (default: the subscription's own method).
+        #[arg(long)]
+        method: Option<String>,
     },
 }
 
@@ -273,6 +288,9 @@ enum InvoiceCmd {
         markup_bp: Option<i64>,
         #[arg(long = "tax-bp")]
         tax_bp: Option<i64>,
+        /// Charge your real cost, or API prices for all usage.
+        #[arg(long, value_enum, default_value = "cost")]
+        basis: Basis,
     },
     /// Create a DRAFT invoice and render PDF/CSV. Finalize explicitly.
     Generate {
@@ -286,6 +304,9 @@ enum InvoiceCmd {
         markup_bp: Option<i64>,
         #[arg(long = "tax-bp")]
         tax_bp: Option<i64>,
+        /// Charge your real cost, or API prices for all usage.
+        #[arg(long, value_enum, default_value = "cost")]
+        basis: Basis,
     },
     /// Finalize a draft: immutable, marks its events as invoiced.
     Finalize {
@@ -316,7 +337,9 @@ fn main() {
 
 fn open_ledger() -> anyhow::Result<Ledger> {
     Config::ensure_global_layout()?;
-    Ok(Ledger::open(&Config::db_path())?)
+    let ledger = Ledger::open(&Config::db_path())?;
+    collect::upgrade_legacy_costs(&ledger, &load_catalogue(&Config::load()))?;
+    Ok(ledger)
 }
 
 fn git_root(start: &Path) -> Option<PathBuf> {
@@ -489,6 +512,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Watch { interval } => cmd_watch(interval),
+        Cmd::Costs { month, from, to } => cmd_costs(month, from.zip(to)),
         Cmd::Usage {
             today,
             month,
@@ -622,7 +646,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 let ledger = open_ledger()?;
                 let sub = SubscriptionRow {
                     id: devmeter_db::new_id(),
-                    provider,
+                    provider: devmeter_db::subscription_provider(&provider),
                     plan_name: plan,
                     amount_minor: parse_major_minor(&amount)?,
                     currency,
@@ -646,10 +670,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                     sub.period_end,
                     sub.id
                 );
-                println!(
-                    "run `devmeter subscription allocate --subscription {}` to allocate",
-                    sub.id
-                );
+                println!("see what it costs per client: devmeter costs");
                 Ok(())
             }
             SubscriptionCmd::List => {
@@ -673,7 +694,7 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             SubscriptionCmd::Allocate {
                 subscription,
                 method,
-            } => cmd_allocate(subscription.as_deref(), &method),
+            } => cmd_allocate(subscription.as_deref(), method.as_deref()),
         },
         Cmd::Invoice { sub } => match sub {
             InvoiceCmd::Preview {
@@ -682,14 +703,16 @@ fn run(cli: Cli) -> anyhow::Result<()> {
                 to,
                 markup_bp,
                 tax_bp,
-            } => cmd_invoice_preview(&project, &from, &to, markup_bp, tax_bp, false),
+                basis,
+            } => cmd_invoice_preview(&project, &from, &to, markup_bp, tax_bp, basis, false),
             InvoiceCmd::Generate {
                 project,
                 from,
                 to,
                 markup_bp,
                 tax_bp,
-            } => cmd_invoice_preview(&project, &from, &to, markup_bp, tax_bp, true),
+                basis,
+            } => cmd_invoice_preview(&project, &from, &to, markup_bp, tax_bp, basis, true),
             InvoiceCmd::Finalize { id } => cmd_invoice_finalize(&id),
             InvoiceCmd::List => {
                 let ledger = open_ledger()?;
@@ -735,12 +758,12 @@ fn run(cli: Cli) -> anyhow::Result<()> {
             Ok(())
         }
         Cmd::Dashboard { port } => {
-            Config::ensure_global_layout()?;
             let cfg = Config::load();
             let cat = load_catalogue(&cfg);
             let p = port.unwrap_or(cfg.dashboard_port);
+            let ledger = open_ledger()?;
             let rt = tokio::runtime::Runtime::new()?;
-            rt.block_on(dashboard::serve(Config::db_path(), cat.version, p))?;
+            rt.block_on(dashboard::serve(ledger, cfg, cat.version, p))?;
             Ok(())
         }
         Cmd::Ingest {
@@ -1358,61 +1381,103 @@ fn cmd_pricing_update_inner() -> anyhow::Result<()> {
 
 // ---- subscriptions ------------------------------------------------------
 
-fn cmd_allocate(subscription: Option<&str>, method: &str) -> anyhow::Result<()> {
+fn cmd_allocate(subscription: Option<&str>, method: Option<&str>) -> anyhow::Result<()> {
     let ledger = open_ledger()?;
-    let cfg = Config::load();
-    let _ = cfg;
-    let method_parsed = devmeter_core::allocation::AllocationMethod::parse(method)
-        .ok_or_else(|| anyhow::anyhow!("unknown allocation method: {method}"))?;
-    let subs = ledger.list_subscriptions()?;
+    if let Some(m) = method {
+        devmeter_core::allocation::AllocationMethod::parse(m)
+            .ok_or_else(|| anyhow::anyhow!("unknown allocation method: {m}"))?;
+    }
     let projects = ledger.list_projects()?;
-    for sub in &subs {
-        if let Some(want) = subscription {
-            if sub.id != want {
-                continue;
-            }
+    for mut sub in ledger.list_subscriptions()? {
+        if subscription.is_some_and(|want| sub.id != want) {
+            continue;
         }
-        let from = format!("{}T00:00:00Z", sub.period_start);
-        let to = next_day(&sub.period_end);
-        let mut weights: Vec<i64> = Vec::new();
-        let mut ids: Vec<String> = Vec::new();
-        for p in &projects {
-            let s = ledger.summary(Some(&p.id), None, Some(&from), Some(&to), false)?;
-            weights.push(s.api_equivalent_usd_minor);
-            ids.push(p.id.clone());
+        if let Some(m) = method {
+            sub.allocation_method = m.to_string();
         }
-        // Convert subscription amount to USD for weighting? Weights are USD
-        // API-equivalents; the amount keeps its own currency. Allocation is
-        // proportional, so currency only matters when converting at invoice
-        // time (done there). For equal method weights are ignored.
-        let allocs = devmeter_core::allocation::allocate(sub.amount_minor, &weights, method_parsed)
-            .map_err(|e| anyhow::anyhow!("cannot allocate {}: {e}", sub.id))?;
-        let pairs: Vec<(String, i64)> = ids.into_iter().zip(allocs.iter().copied()).collect();
-        ledger.set_allocations(&sub.id, &pairs, method_parsed.as_str())?;
-        let total: i64 = allocs.iter().sum();
+        let shares = costs::split_subscription(&ledger, &sub)?;
+        if shares.is_empty() {
+            println!(
+                "{} {}: no usage in {}..{} to split it by",
+                sub.provider, sub.plan_name, sub.period_start, sub.period_end
+            );
+        }
+        let pairs: Vec<(String, i64)> = shares
+            .iter()
+            .filter_map(|s| Some((s.project_id.clone()?, s.allocation_minor)))
+            .collect();
+        ledger.set_allocations(&sub.id, &pairs, &sub.allocation_method)?;
         println!(
-            "{} {} {} allocated={} ({} projects, method={})",
+            "{} {} {} ({} projects, method={})",
             sub.provider,
             sub.plan_name,
             money(sub.amount_minor, &sub.currency),
-            money(total, &sub.currency),
             pairs.len(),
-            method_parsed.as_str()
+            sub.allocation_method
         );
-        for (pid, amt) in &pairs {
-            let name = projects
-                .iter()
-                .find(|p| &p.id == pid)
-                .map(|p| p.name.as_str())
-                .unwrap_or("?");
-            println!("  {:<28} {}", name, money(*amt, &sub.currency));
-        }
-        if total != sub.amount_minor {
-            anyhow::bail!(
-                "allocation does not reconcile: {total} != {}",
-                sub.amount_minor
+        for s in &shares {
+            let name = match &s.project_id {
+                Some(pid) => projects
+                    .iter()
+                    .find(|p| &p.id == pid)
+                    .map_or("?", |p| p.name.as_str()),
+                None => "(unassigned usage)",
+            };
+            println!(
+                "  {:<28} {}",
+                name,
+                money(s.allocation_minor, &sub.currency)
             );
         }
+    }
+    Ok(())
+}
+
+fn cmd_costs(month: Option<String>, range: Option<(String, String)>) -> anyhow::Result<()> {
+    let (from, to) = match range {
+        Some((f, t)) => {
+            for d in [&f, &t] {
+                chrono::NaiveDate::parse_from_str(d, "%Y-%m-%d")
+                    .map_err(|_| anyhow::anyhow!("invalid date: {d} (expected YYYY-MM-DD)"))?;
+            }
+            (format!("{f}T00:00:00Z"), next_day(&t))
+        }
+        None => costs::month_window(
+            &month.unwrap_or_else(|| chrono::Utc::now().format("%Y-%m").to_string()),
+        )?,
+    };
+    let ledger = open_ledger()?;
+    let r = costs::cost_per_client(&ledger, &Config::load(), &from, &to)?;
+    println!(
+        "cost per client, from {} to before {} ({})",
+        &from[..10],
+        &to[..10],
+        r.currency
+    );
+    println!(
+        "{:<24} {:>14} {:>14} {:>14} {:>14}",
+        "client", "subscriptions", "API usage", "TOTAL COST", "at API prices"
+    );
+    let total = |f: fn(&costs::ClientCost) -> i64| r.clients.iter().map(f).sum::<i64>();
+    let sum = costs::ClientCost {
+        client: "total".into(),
+        subscription_minor: total(|c| c.subscription_minor),
+        api_minor: total(|c| c.api_minor),
+        total_minor: total(|c| c.total_minor),
+        api_value_minor: total(|c| c.api_value_minor),
+    };
+    for c in r.clients.iter().chain([&sum]) {
+        println!(
+            "{:<24} {:>14} {:>14} {:>14} {:>14}",
+            c.client,
+            format_minor(c.subscription_minor, 2),
+            format_minor(c.api_minor, 2),
+            format_minor(c.total_minor, 2),
+            format_minor(c.api_value_minor, 2)
+        );
+    }
+    for n in &r.notes {
+        println!("note: {n}");
     }
     Ok(())
 }
@@ -1443,15 +1508,15 @@ fn print_invoice_preview(p: &invoice::InvoicePreview, project_name: &str, from: 
         p.unpriced_events
     );
     println!(
-        "  API-equivalent (USD): {}",
+        "  usage at API prices:  USD {} (information only)",
         format_minor(p.api_equivalent_usd_minor, 2)
     );
     println!(
-        "  API-equivalent:       {}",
+        "  API usage charged:    {}",
         money(p.math.api_equivalent_minor, c)
     );
     println!(
-        "  subscription alloc:   {}",
+        "  subscription share:   {}",
         money(p.math.subscription_allocation_minor, c)
     );
     println!("  base:                 {}", money(p.math.base_minor, c));
@@ -1466,6 +1531,7 @@ fn cmd_invoice_preview(
     to_in: &str,
     markup_bp: Option<i64>,
     tax_bp: Option<i64>,
+    basis: Basis,
     generate: bool,
 ) -> anyhow::Result<()> {
     let ledger = open_ledger()?;
@@ -1484,8 +1550,18 @@ fn cmd_invoice_preview(
         &to,
         markup_bp,
         tax_bp,
+        basis,
     )?;
     print_invoice_preview(&p, &proj.name, from_in, to_in);
+    let today = chrono::Utc::now().format("%Y-%m-%d").to_string();
+    for sub in ledger.list_subscriptions()? {
+        if sub.period_end >= today && p.charges.iter().any(|c| c.subscription_id == sub.id) {
+            println!(
+                "note: {} {} runs until {}; the share can still change until then",
+                sub.provider, sub.plan_name, sub.period_end
+            );
+        }
+    }
     if !generate {
         println!(
             "(preview only — nothing written. Use `devmeter invoice generate ...` to create a DRAFT.)"
@@ -1510,7 +1586,7 @@ fn cmd_invoice_preview(
         "DRAFT",
     )?;
     let snap = invoice::snapshot_json(&p, &proj.name, client_name.as_deref(), &cat.version);
-    ledger.create_invoice(&row, &snap)?;
+    ledger.create_invoice(&row, &snap, &p.charges)?;
     let _ = ledger.audit("invoice", &row.id, "create_draft", &row.number);
     // Render DRAFT pdf + csv evidence.
     let out_dir = global_dir().join("invoices");
@@ -1538,11 +1614,8 @@ fn cmd_invoice_finalize(id: &str) -> anyhow::Result<()> {
     let inv = ledger
         .get_invoice(id)?
         .ok_or_else(|| anyhow::anyhow!("invoice not found: {id}"))?;
-    ledger.finalize_invoice(&inv.id)?;
+    let marked = invoice::finalize(&ledger, &inv)?;
     let proj_id = inv.project_id.clone().unwrap_or_default();
-    let from = format!("{}T00:00:00Z", inv.period_start);
-    let to = next_day(&inv.period_end);
-    let marked = ledger.mark_events_invoiced(&inv.id, &proj_id, &from, &to)?;
     let refreshed = ledger.get_invoice(&inv.id)?.unwrap();
     let out_dir = global_dir().join("invoices");
     std::fs::create_dir_all(&out_dir)?;
@@ -1668,7 +1741,7 @@ fn cmd_ingest(
         }
         let (usd, confidence, pv, family) =
             price_event(&cat, &ev.model.provider, &ev.model.model_id, &ev.usage);
-        ev.accounting.api_equivalent_minor = usd;
+        ev.accounting.api_equivalent_minor = usd.map(exact_to_minor);
         ev.accounting.confidence = confidence;
         ev.accounting.pricing_version = pv.clone();
         match ledger.insert_event(&ev, usd, pv.as_deref(), family.as_deref()) {

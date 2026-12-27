@@ -1,21 +1,7 @@
 # Installation
 
-## One command (npm bootstrap)
-
-```bash
-npx devmeter init
-```
-
-The npm package is a small installer: it detects OS/arch, downloads the
-matching release binary, verifies SHA-256 against `SHA256SUMS`, installs
-to `~/.devmeter/bin`, and execs the binary with your arguments. A
-pre-installed `devmeter` on PATH also works standalone — the binary has no
-Node dependency.
-
 Supported release targets: macOS arm64/x86_64, Linux x86_64/arm64,
 Windows x86_64. Unsupported platforms fail with a clear message.
-
-Offline/testing override: `DEVMETER_BINARY_URL=file:///path/to/release-dir`.
 
 ## Direct binary
 
@@ -37,7 +23,7 @@ cargo test --workspace
 
 ## First run
 
-`devmeter init` (or `npx devmeter init`) inside a repository:
+`devmeter init` inside a repository:
 
 1. Creates `~/.devmeter/` layout + `config.toml` if missing.
 2. Opens/creates the global SQLite ledger.

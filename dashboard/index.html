@@ -31,6 +31,10 @@
   <span style="margin-left:auto" class="sub" id="refreshed"></span>
 </header>
 <main>
+  <h2>Cost per client <input type="month" id="month" aria-label="Month"></h2>
+  <div id="costs"></div>
+  <p class="empty">Usage covered by a subscription costs its share of what you paid; everything else costs its API price.</p>
+
   <div class="grid" id="cards"></div>
 
   <h2>Usage by coding agent</h2>
@@ -62,7 +66,27 @@ function table(rows, cols) {
   for (const r of rows) h += '<tr>' + cols.map(c => `<td class="${c.num?'num':''}">${c.get(r)}</td>`).join('') + '</tr>';
   return h + '</table>';
 }
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const fmtMoney = minor => ((minor||0)/100).toLocaleString('en-US', {minimumFractionDigits:2, maximumFractionDigits:2});
+async function loadCosts() {
+  const picker = document.getElementById('month');
+  const res = await fetch('/api/costs' + (picker.value ? '?month=' + picker.value : '')).then(r=>r.json());
+  picker.value = res.month;
+  const out = document.getElementById('costs');
+  if (res.error) { out.textContent = res.error; return; }
+  const r = res.report;
+  out.innerHTML = (r.clients.length ? table(r.clients, [
+    {label:'Client', get:c=>esc(c.client)},
+    {label:'Subscriptions',num:1,get:c=>fmtMoney(c.subscription_minor)},
+    {label:'API usage',num:1,get:c=>fmtMoney(c.api_minor)},
+    {label:'Total cost ('+esc(r.currency)+')',num:1,get:c=>'<b>'+fmtMoney(c.total_minor)+'</b>'},
+    {label:'At API prices',num:1,get:c=>fmtMoney(c.api_value_minor)}])
+    : '<div class="empty">No AI usage recorded in this month.</div>')
+    + r.notes.map(n => `<div class="empty">Note: ${esc(n)}</div>`).join('');
+}
+document.getElementById('month').addEventListener('change', loadCosts);
 async function load() {
+  await loadCosts();
   const [ov, pr, lg, sb, iv] = await Promise.all([
     fetch('/api/overview').then(r=>r.json()),
     fetch('/api/projects').then(r=>r.json()),

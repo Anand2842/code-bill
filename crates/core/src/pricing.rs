@@ -1,8 +1,8 @@
 //! API-equivalent pricing engine.
 //!
 //! Prices are integer minor units (USD cents) per 1,000,000 tokens.
-//! Cost per category is computed with integer math and rounded half-up,
-//! then summed. Missing token categories are skipped (never assumed zero
+//! Event costs are exact integers (millionths of a cent); only totals are
+//! rounded to cents, so many small events never lose or gain money. Missing token categories are skipped (never assumed zero
 //! for a present category); events missing input/output are "incomplete".
 
 use crate::{TokenUsage, div_round_half_up};
@@ -27,12 +27,12 @@ pub struct ModelPrice {
 pub enum PriceOutcome {
     /// Exact model match, maintainer-verified price.
     Priced {
-        usd_minor: i64,
+        usd_exact: i64,
         pricing_version: String,
     },
     /// Family/tier inference (e.g. claude-sonnet-4-5-20250929 -> sonnet tier).
     FamilyPriced {
-        usd_minor: i64,
+        usd_exact: i64,
         pricing_version: String,
         family: String,
     },
@@ -45,13 +45,18 @@ pub enum PriceOutcome {
 }
 
 impl PriceOutcome {
-    pub fn usd_minor(&self) -> Option<i64> {
+    /// Exact cost in millionths of a cent (see `EXACT_PER_MINOR`).
+    pub fn usd_exact(&self) -> Option<i64> {
         match self {
-            PriceOutcome::Priced { usd_minor, .. } => Some(*usd_minor),
-            PriceOutcome::FamilyPriced { usd_minor, .. } => Some(*usd_minor),
+            PriceOutcome::Priced { usd_exact, .. } => Some(*usd_exact),
+            PriceOutcome::FamilyPriced { usd_exact, .. } => Some(*usd_exact),
             PriceOutcome::Free { .. } => Some(0),
             _ => None,
         }
+    }
+    /// Cost rounded to whole cents (display only; never sum these).
+    pub fn usd_minor(&self) -> Option<i64> {
+        self.usd_exact().map(crate::exact_to_minor)
     }
     pub fn confidence(&self) -> &'static str {
         match self {
@@ -76,8 +81,52 @@ impl PriceOutcome {
     }
 }
 
-fn category_cost(tokens: u64, per_million_minor: i64) -> i64 {
-    div_round_half_up(tokens as i128 * per_million_minor as i128, 1_000_000)
+/// Billable (tokens, price per 1M) pairs of one usage record.
+fn billable(
+    usage: &TokenUsage,
+    price: &ModelPrice,
+    openai_style_cached_included: bool,
+) -> [(u64, i64); 4] {
+    let input = usage.input_tokens.unwrap_or(0);
+    let cache_read = usage.cache_read_tokens.unwrap_or(0);
+    let output = (usage.output_tokens.unwrap_or(0), price.output_per_million);
+    let write = (
+        usage.cache_write_tokens.unwrap_or(0),
+        price.cache_write_per_million.unwrap_or(0),
+    );
+    if openai_style_cached_included {
+        let cached = cache_read.min(input);
+        let cached_rate = price
+            .cached_input_per_million
+            .unwrap_or(price.input_per_million);
+        [
+            output,
+            (input - cached, price.input_per_million),
+            (cached, cached_rate),
+            write,
+        ]
+    } else {
+        [
+            output,
+            (input, price.input_per_million),
+            (cache_read, price.cache_read_per_million.unwrap_or(0)),
+            write,
+        ]
+    }
+}
+
+/// Cost as stored by DevMeter 1.0.x: every category of every event rounded
+/// to whole cents. Only used to recognise old ledger rows whose price is
+/// unchanged, so they can be upgraded to exact costs without repricing.
+pub fn legacy_rounded_minor(
+    usage: &TokenUsage,
+    price: &ModelPrice,
+    openai_style_cached_included: bool,
+) -> i64 {
+    billable(usage, price, openai_style_cached_included)
+        .iter()
+        .map(|(t, rate)| div_round_half_up(*t as i128 * *rate as i128, 1_000_000))
+        .sum()
 }
 
 /// Price one usage record against a resolved model price.
@@ -98,40 +147,10 @@ pub fn price_usage(
     if !usage.is_complete() {
         return PriceOutcome::Incomplete;
     }
-    let input = usage.input_tokens.unwrap_or(0);
-    let output = usage.output_tokens.unwrap_or(0);
-    let cache_read = usage.cache_read_tokens.unwrap_or(0);
-    let cache_write = usage.cache_write_tokens.unwrap_or(0);
-
-    let mut usd_minor: i128 = 0;
-    usd_minor += category_cost(output, price.output_per_million) as i128;
-
-    if openai_style_cached_included {
-        let cached = cache_read.min(input);
-        let fresh = input - cached;
-        usd_minor += category_cost(fresh, price.input_per_million) as i128;
-        let cached_rate = price
-            .cached_input_per_million
-            .unwrap_or(price.input_per_million);
-        usd_minor += category_cost(cached, cached_rate) as i128;
-        if cache_write > 0 {
-            if let Some(w) = price.cache_write_per_million {
-                usd_minor += category_cost(cache_write, w) as i128;
-            }
-        }
-    } else {
-        usd_minor += category_cost(input, price.input_per_million) as i128;
-        if cache_read > 0 {
-            if let Some(r) = price.cache_read_per_million {
-                usd_minor += category_cost(cache_read, r) as i128;
-            }
-        }
-        if cache_write > 0 {
-            if let Some(w) = price.cache_write_per_million {
-                usd_minor += category_cost(cache_write, w) as i128;
-            }
-        }
-    }
+    let usd_exact: i64 = billable(usage, price, openai_style_cached_included)
+        .iter()
+        .map(|(tokens, rate)| *tokens as i64 * rate)
+        .sum();
 
     if price.input_per_million == 0 && price.output_per_million == 0 {
         PriceOutcome::Free {
@@ -139,7 +158,7 @@ pub fn price_usage(
         }
     } else {
         PriceOutcome::Priced {
-            usd_minor: usd_minor as i64,
+            usd_exact,
             pricing_version: pricing_version.to_string(),
         }
     }
@@ -183,9 +202,10 @@ mod tests {
             total_tokens: None,
         };
         let out = price_usage(&u, &sonnet(), "1.0.0", false);
-        // in: 1000*300/1e6=0.3->0 ; out: 500*1500/1e6=0.75->1
-        // read: 2000*30/1e6=0.06->0 ; write: 100*375/1e6=0.0375->0  => 1 cent
+        // cents: in 0.3 + out 0.75 + read 0.06 + write 0.0375 = 1.1475
+        assert_eq!(out.usd_exact(), Some(1_147_500));
         assert_eq!(out.usd_minor(), Some(1));
+        assert_eq!(legacy_rounded_minor(&u, &sonnet(), false), 1);
     }
 
     #[test]
